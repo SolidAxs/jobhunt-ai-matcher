@@ -1,0 +1,26 @@
+# Web & Validation
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0,<3.0.0
+pydantic-settings>=2.6.0
+python-dotenv>=1.0.1
+pyyaml>=6.0.2
+httpx>=0.27.2
+
+# Database (SQLite Async)
+sqlalchemy>=2.0.36
+aiosqlite>=0.20.0
+
+# Scraping & PDF Generation / Verification
+playwright>=1.49.0
+jinja2>=3.1.4
+pypdf>=5.1.0
+pdfplumber>=0.11.4
+
+# LLM Providers (Agnostic Layer)
+google-genai>=1.0.0
+openai>=1.58.0
+
+# Testing
+pytest>=8.3.4
+pytest-asyncio>=0.24.0

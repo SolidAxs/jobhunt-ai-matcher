@@ -1,0 +1,19 @@
+<header class="doc-header">
+  <h1 class="candidate-name">{{ personal_info.full_name }}</h1>
+  <p class="target-role">{{ target_role_subtitle }}</p>
+  <p class="contact-line">
+    <span>{{ personal_info.location }}</span>
+    <span class="contact-sep">|</span>
+    <a href="tel:{{ personal_info.phone | replace(' ', '') }}">{{ personal_info.phone }}</a>
+    <span class="contact-sep">|</span>
+    <a href="mailto:{{ personal_info.email }}">{{ personal_info.email }}</a>
+    {% if personal_info.linkedin %}
+    <span class="contact-sep">|</span>
+    <a href="{{ personal_info.linkedin }}">LinkedIn</a>
+    {% endif %}
+    {% if personal_info.portfolio %}
+    <span class="contact-sep">|</span>
+    <a href="{{ personal_info.portfolio }}">{{ labels.portfolio_link }}</a>
+    {% endif %}
+  </p>
+</header>

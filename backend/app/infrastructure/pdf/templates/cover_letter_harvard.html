@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="{{ payload.language }}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{{ doc_title }}</title>
+  <style>
+{{ embedded_fonts_css | safe }}
+
+{{ styles_css | safe }}
+  </style>
+</head>
+<body>
+  {% set target_role_subtitle = payload.target_role_subtitle %}
+  {% include "_header_harvard.html" %}
+
+  <main class="letter-body">
+    <p class="letter-date">{{ payload.date_display }}</p>
+    <p class="letter-recipient">{{ payload.recipient_line }}</p>
+    <p class="letter-salutation">{{ payload.salutation }}</p>
+
+    <p class="letter-paragraph">{{ payload.opening_paragraph }}</p>
+    <p class="letter-paragraph">{{ payload.body_paragraph }}</p>
+    <p class="letter-paragraph">{{ payload.closing_paragraph }}</p>
+
+    <p class="letter-closing">{{ payload.sign_off }}</p>
+    <p class="letter-signature">{{ personal_info.full_name }}</p>
+  </main>
+</body>
+</html>

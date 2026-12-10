@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="{{ payload.language }}">
+<head>
+  <meta charset="UTF-8" />
+  <title>{{ doc_title }}</title>
+  <style>
+{{ embedded_fonts_css | safe }}
+
+{{ styles_css | safe }}
+  </style>
+</head>
+<body>
+  {% set target_role_subtitle = payload.target_role_subtitle %}
+  {% include "_header_harvard.html" %}
+
+  <main>
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.summary }}</h2>
+      <p class="summary-text">{{ payload.professional_summary }}</p>
+    </section>
+
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.experience }}</h2>
+      {% for exp in payload.experiences %}
+      <article class="experience-item">
+        <div class="entry-header">
+          <span class="entry-title"><strong>{{ exp.role }}</strong> — {{ exp.company }}</span>
+          <span class="entry-meta">{{ exp.period }} | {{ exp.location }}</span>
+        </div>
+        <ul class="bullet-list">
+          {% for bullet in exp.highlights_html %}
+          <li>{{ bullet | safe }}</li>
+          {% endfor %}
+        </ul>
+      </article>
+      {% endfor %}
+    </section>
+
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.skills }}</h2>
+      {% for cat in payload.skill_categories %}
+      <p class="skill-line"><strong>{{ cat.label }}:</strong> {{ cat.items | join(', ') }}</p>
+      {% endfor %}
+    </section>
+
+    {% if payload.featured_projects %}
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.projects }}</h2>
+      {% for proj in payload.featured_projects %}
+      <article class="project-item">
+        <div class="entry-header">
+          <span class="entry-title">
+            <strong>{{ proj.name }}</strong>{% if proj.url %} — <a href="{{ proj.url }}">{{ proj.url }}</a>{% endif %}
+          </span>
+          <span class="entry-meta">{{ proj.year }}</span>
+        </div>
+        <p class="project-desc">{{ proj.description }}</p>
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.education }}</h2>
+      {% for edu in payload.education %}
+      <article class="education-item">
+        <div class="entry-header">
+          <span class="entry-title"><strong>{{ edu.degree }}</strong> — {{ edu.institution }}</span>
+          <span class="entry-meta">{{ edu.status }}</span>
+        </div>
+      </article>
+      {% endfor %}
+      {% for cert in payload.certifications %}
+      <p class="inline-item"><strong>{{ labels.certification_prefix }}:</strong> {{ cert.name }} — {{ cert.issuer }}</p>
+      {% endfor %}
+    </section>
+
+    <section class="cv-section">
+      <h2 class="section-title">{{ labels.languages }}</h2>
+      {% for lang in payload.languages %}
+      <p class="inline-item"><strong>{{ lang.language }}:</strong> {{ lang.level }}</p>
+      {% endfor %}
+    </section>
+
+    {% if ats_mode == "invisible_layer" and ats_keywords %}
+    <div class="ats-keywords-layer">{{ ats_keywords | join(' ') }}</div>
+    {% endif %}
+  </main>
+</body>
+</html>

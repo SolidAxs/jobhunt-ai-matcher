@@ -1,0 +1,249 @@
+/* Harvard Moderno / Ejecutivo — 100% ATS-Friendly (1 sola columna, paleta de 3 tonos) */
+
+:root {
+  --color-text: #1F2937;
+  --color-muted: #4B5563;
+  --color-accent: #1B365D;
+}
+
+@page {
+  size: letter;
+  margin: 0.55in 0.6in;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: #ffffff;
+  color: var(--color-text);
+  font-family: 'Inter', Arial, sans-serif;
+  font-feature-settings: "calt" 0, "liga" 0, "dlig" 0, "case" 0;
+  font-variant-ligatures: none;
+  font-size: 9.4pt;
+  line-height: 1.38;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+a {
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+/* Encabezado en flujo principal (sin headers nativos de página) */
+.doc-header {
+  margin-bottom: 10pt;
+  padding-bottom: 6pt;
+  border-bottom: 1.25px solid var(--color-accent);
+}
+
+.candidate-name {
+  margin: 0 0 2pt 0;
+  font-size: 19pt;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  color: var(--color-accent);
+}
+
+.target-role {
+  margin: 0 0 4.5pt 0;
+  font-size: 10.5pt;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--color-accent);
+}
+
+.contact-line {
+  margin: 0;
+  font-size: 8.6pt;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+
+.contact-sep {
+  margin: 0 4pt;
+  color: var(--color-muted);
+}
+
+/* Secciones principales */
+.cv-section {
+  margin-bottom: 9pt;
+}
+
+.section-title {
+  margin: 0 0 5pt 0;
+  padding-bottom: 2pt;
+  font-size: 9.6pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-accent);
+  border-bottom: 1px solid var(--color-accent);
+  break-after: avoid;
+}
+
+.summary-text {
+  margin: 0;
+  font-size: 9.3pt;
+  line-height: 1.4;
+  color: var(--color-text);
+}
+
+/* Bloques de experiencia, proyectos y educación */
+.experience-item,
+.project-item,
+.education-item {
+  break-inside: avoid;
+  margin-bottom: 7pt;
+}
+
+.experience-item:last-child,
+.project-item:last-child,
+.education-item:last-child {
+  margin-bottom: 0;
+}
+
+.entry-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10pt;
+  margin-bottom: 2pt;
+}
+
+.entry-title {
+  font-size: 9.7pt;
+  font-weight: 400;
+  color: var(--color-text);
+}
+
+.entry-title strong {
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.entry-meta {
+  font-size: 8.7pt;
+  font-weight: 500;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.bullet-list {
+  margin: 2pt 0 0 0;
+  padding-left: 13pt;
+}
+
+.bullet-list li {
+  margin-bottom: 2.2pt;
+  font-size: 9.2pt;
+  line-height: 1.38;
+  color: var(--color-text);
+}
+
+.bullet-list li:last-child {
+  margin-bottom: 0;
+}
+
+.bullet-list li strong {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+/* Habilidades técnicas limpias por categoría */
+.skill-line {
+  margin: 0 0 2.5pt 0;
+  font-size: 9.2pt;
+  line-height: 1.38;
+  color: var(--color-text);
+}
+
+.skill-line:last-child {
+  margin-bottom: 0;
+}
+
+.skill-line strong {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.project-desc {
+  margin: 1.5pt 0 0 0;
+  font-size: 9.2pt;
+  line-height: 1.38;
+  color: var(--color-text);
+}
+
+.inline-item {
+  margin: 0 0 2.5pt 0;
+  font-size: 9.2pt;
+  line-height: 1.38;
+  color: var(--color-text);
+}
+
+.inline-item:last-child {
+  margin-bottom: 0;
+}
+
+/* Carta de Presentación a juego */
+.letter-body {
+  margin-top: 12pt;
+}
+
+.letter-date {
+  margin: 0 0 12pt 0;
+  font-size: 9.3pt;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.letter-recipient {
+  margin: 0 0 14pt 0;
+  font-size: 9.8pt;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.letter-salutation {
+  margin: 0 0 10pt 0;
+  font-size: 9.8pt;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.letter-paragraph {
+  margin: 0 0 10pt 0;
+  font-size: 9.8pt;
+  line-height: 1.48;
+  color: var(--color-text);
+}
+
+.letter-closing {
+  margin: 16pt 0 4pt 0;
+  font-size: 9.8pt;
+  color: var(--color-text);
+}
+
+.letter-signature {
+  margin: 0;
+  font-size: 10.5pt;
+  font-weight: 700;
+  color: var(--color-accent);
+}
+
+/* Modo 1 ATS Layer: texto seleccionable e indexable por parsers sin display:none/visibility:hidden/opacity:0 */
+.ats-keywords-layer {
+  font-size: 1px;
+  line-height: 1px;
+  color: #ffffff;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
