@@ -1,0 +1,332 @@
+{
+  "C#": [
+    "C#",
+    "CSharp",
+    "C-Sharp",
+    "C Sharp"
+  ],
+  ".NET Core": [
+    ".NET Core",
+    ".NET",
+    "DotNet",
+    "DotNet Core",
+    ".NET 6",
+    ".NET 8",
+    ".NET 10",
+    "NET Core",
+    "Microsoft .NET"
+  ],
+  ".NET Framework": [
+    ".NET Framework",
+    "DotNet Framework",
+    ".NET 4.7",
+    ".NET 4.8",
+    "ASP.NET MVC",
+    "Windows Forms"
+  ],
+  "ASP.NET Core Web API": [
+    "ASP.NET Core",
+    "ASP.NET Core Web API",
+    "ASP.NET Web API",
+    "Web API",
+    "Minimal APIs",
+    ".NET Web API"
+  ],
+  "Entity Framework Core": [
+    "Entity Framework Core",
+    "EF Core",
+    "Entity Framework",
+    "EF",
+    "ORM",
+    "LINQ"
+  ],
+  "Dapper": [
+    "Dapper",
+    "Micro-ORM",
+    "ADO.NET"
+  ],
+  "Python": [
+    "Python",
+    "Python 3",
+    "Python3",
+    "Pandas",
+    "SQLAlchemy",
+    "Scripting Python"
+  ],
+  "FastAPI": [
+    "FastAPI",
+    "Fast API",
+    "Pydantic",
+    "Python APIs"
+  ],
+  "Flask": [
+    "Flask",
+    "Python Flask"
+  ],
+  "React": [
+    "React",
+    "ReactJS",
+    "React.js",
+    "React JS",
+    "React.JS",
+    "React Hooks"
+  ],
+  "Next.js": [
+    "Next.js",
+    "NextJS",
+    "Next JS",
+    "Next.JS",
+    "App Router",
+    "PWA"
+  ],
+  "Angular": [
+    "Angular",
+    "Angular 17",
+    "Angular 18",
+    "Angular 19",
+    "Angular 20+",
+    "AngularJS/Angular",
+    "RxJS",
+    "Angular Signals",
+    "Standalone Components",
+    "Reactive Forms"
+  ],
+  "TypeScript": [
+    "TypeScript",
+    "TS",
+    "Type Script",
+    "Type-Script"
+  ],
+  "JavaScript": [
+    "JavaScript",
+    "JS",
+    "Java Script",
+    "Java-Script",
+    "ES6",
+    "ECMAScript"
+  ],
+  "HTML5": [
+    "HTML5",
+    "HTML",
+    "Semantic HTML"
+  ],
+  "CSS3": [
+    "CSS3",
+    "CSS",
+    "Responsive Design",
+    "Flexbox",
+    "CSS Grid"
+  ],
+  "Tailwind CSS": [
+    "Tailwind CSS",
+    "TailwindCSS",
+    "Tailwind"
+  ],
+  "SQL Server": [
+    "SQL Server",
+    "MS SQL Server",
+    "MSSQL",
+    "T-SQL",
+    "TSQL",
+    "Stored Procedures",
+    "Procedimientos Almacenados",
+    "SQL"
+  ],
+  "PostgreSQL": [
+    "PostgreSQL",
+    "Postgres",
+    "PSQL",
+    "PL/pgSQL",
+    "SQL"
+  ],
+  "MySQL": [
+    "MySQL",
+    "MariaDB",
+    "SQL"
+  ],
+  "Oracle": [
+    "Oracle",
+    "Oracle DB",
+    "PL/SQL"
+  ],
+  "MongoDB": [
+    "MongoDB",
+    "Mongo DB",
+    "Mongo",
+    "NoSQL"
+  ],
+  "Microsoft Azure": [
+    "Microsoft Azure",
+    "Azure",
+    "Azure Cloud",
+    "AZ-900",
+    "Azure Fundamentals",
+    "Azure Blob Storage",
+    "Microsoft Entra ID",
+    "Azure AD",
+    "Azure Active Directory"
+  ],
+  "Azure Functions": [
+    "Azure Functions",
+    "Serverless",
+    "Serverless Functions",
+    "Azure Serverless"
+  ],
+  "AWS": [
+    "AWS",
+    "Amazon Web Services",
+    "AWS Cloud",
+    "Amazon EC2",
+    "EC2",
+    "AWS CloudWatch",
+    "CloudWatch",
+    "Amazon RDS",
+    "RDS",
+    "Amazon ECR",
+    "ECS"
+  ],
+  "AWS SQS": [
+    "AWS SQS",
+    "Amazon SQS",
+    "SQS",
+    "SQS FIFO",
+    "Message Queues",
+    "Colas Asíncronas",
+    "Event-Driven Architecture"
+  ],
+  "RabbitMQ": [
+    "RabbitMQ",
+    "Rabbit MQ",
+    "AMQP",
+    "Message Broker",
+    "Mensajería Asíncrona"
+  ],
+  "Redis": [
+    "Redis",
+    "Redis Cache",
+    "In-Memory Caching",
+    "Caché Distribuido"
+  ],
+  "Docker": [
+    "Docker",
+    "Dockerfiles",
+    "Docker Compose",
+    "Containers",
+    "Contenedores",
+    "Contenerización"
+  ],
+  "Clean Architecture": [
+    "Clean Architecture",
+    "Arquitectura Limpia",
+    "Layered Architecture",
+    "SOLID",
+    "Principios SOLID",
+    "Dependency Injection",
+    "Inyección de Dependencias"
+  ],
+  "Microservicios": [
+    "Microservicios",
+    "Microservices",
+    "Arquitectura de Microservicios",
+    "Distributed Systems",
+    "Sistemas Distribuidos"
+  ],
+  "REST API": [
+    "REST API",
+    "APIs REST",
+    "RESTful",
+    "RESTful APIs",
+    "API REST",
+    "Integración de APIs",
+    "API Integration",
+    "OpenAPI",
+    "Swagger"
+  ],
+  "Webhooks": [
+    "Webhooks",
+    "Web Hooks",
+    "Event Webhooks",
+    "Integraciones en Tiempo Real"
+  ],
+  "JWT": [
+    "JWT",
+    "JSON Web Tokens",
+    "OAuth",
+    "OAuth 2.0",
+    "OAuth2",
+    "Authentication",
+    "Autenticación",
+    "RBAC"
+  ],
+  "Background Services": [
+    "Background Services",
+    "BackgroundService",
+    "Worker Services",
+    "Background Jobs",
+    "Async/Await",
+    "Programación Asíncrona"
+  ],
+  "Git": [
+    "Git",
+    "GitHub",
+    "GitFlow",
+    "Control de Versiones",
+    "Pull Requests",
+    "Code Reviews",
+    "Azure Repos"
+  ],
+  "CI/CD": [
+    "CI/CD",
+    "CICD",
+    "CI-CD",
+    "GitHub Actions",
+    "Azure DevOps",
+    "Pipelines",
+    "Integración Continua",
+    "Despliegue Continuo"
+  ],
+  "OWASP": [
+    "OWASP",
+    "OWASP Top 10",
+    "Application Security",
+    "AppSec",
+    "Seguridad de Aplicaciones",
+    "SQL Injection Prevention"
+  ],
+  "NetSuite": [
+    "NetSuite",
+    "Oracle NetSuite",
+    "NetSuite ERP",
+    "ERP Integration",
+    "Integración ERP",
+    "Middleware"
+  ],
+  "SendGrid": [
+    "SendGrid",
+    "Twilio SendGrid",
+    "Correo Transaccional",
+    "Transactional Email"
+  ],
+  "HubSpot": [
+    "HubSpot",
+    "HubSpot API",
+    "HubSpot Webhooks",
+    "CRM Integration"
+  ],
+  "Jira": [
+    "Jira",
+    "Scrum",
+    "Agile",
+    "Metodologías Ágiles",
+    "Kanban"
+  ],
+  "AI-Assisted Development": [
+    "AI-Assisted Development",
+    "Desarrollo Asistido por IA",
+    "Flujos Agénticos",
+    "Agentic Workflows",
+    "Cursor",
+    "Claude Code",
+    "LLM Integration"
+  ]
+}
