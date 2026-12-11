@@ -37,3 +37,24 @@ class PDFGenerationError(JobHuntError):
 
 class URLFetchBlockedError(JobHuntError):
     """La URL manual fue bloqueada por CAPTCHA/Cloudflare o falló la extracción."""
+
+
+class ScraperError(JobHuntError):
+    """Error estructurado en un adaptador de scraping con evidencia opcional en storage/debug."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        portal: str,
+        target_url: str,
+        error_type: str,
+        screenshot_path: str | None = None,
+        html_path: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.portal = portal
+        self.target_url = target_url
+        self.error_type = error_type
+        self.screenshot_path = screenshot_path
+        self.html_path = html_path

@@ -11,9 +11,15 @@ from app.application.use_cases.analyze_manual_job import AnalyzeManualJobUseCase
 from app.application.use_cases.generate_documents import GenerateDocumentsUseCase
 from app.application.use_cases.manage_config import ManageConfigUseCase
 from app.application.use_cases.match_job import MatchJobUseCase
+from app.application.use_cases.run_job_search import RunJobSearchUseCase
 from app.core.config import Settings
+from app.domain.ports.job_scraper import BaseJobScraper
 from app.domain.ports.pdf_generator import BasePDFGenerator
 from app.infrastructure.database.repositories import ConfigRepository, JobRepository
+from app.infrastructure.database.search_repository import (
+    DebugArtifactRepository,
+    SearchRunRepository,
+)
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.llm.factory import LLMRouter
 from app.infrastructure.playwright_manager import PlaywrightManager
@@ -97,4 +103,31 @@ def get_generate_docs_uc(
         llm_router=llm_router,
         pdf_generator=pdf_generator,
         outputs_root=request.app.state.outputs_root,
+    )
+
+
+def get_search_run_repo(session: AsyncSession = Depends(get_db_session)) -> SearchRunRepository:
+    return SearchRunRepository(session)
+
+
+def get_debug_artifact_repo(session: AsyncSession = Depends(get_db_session)) -> DebugArtifactRepository:
+    return DebugArtifactRepository(session)
+
+
+def get_scraper_registry(request: Request) -> dict[str, BaseJobScraper]:
+    return request.app.state.scraper_registry
+
+
+def get_run_job_search_uc(
+    db_manager: DatabaseManager = Depends(get_db_manager),
+    config_repo: ConfigRepository = Depends(get_config_repo),
+    llm_router: LLMRouter = Depends(get_llm_router),
+    scrapers: dict[str, BaseJobScraper] = Depends(get_scraper_registry),
+) -> RunJobSearchUseCase:
+    return RunJobSearchUseCase(
+        db_manager=db_manager,
+        config_repo=config_repo,
+        llm_router=llm_router,
+        scrapers=scrapers,
+        max_concurrent_portals=2,
     )

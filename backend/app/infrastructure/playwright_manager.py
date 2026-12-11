@@ -4,48 +4,117 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from playwright.async_api import Browser, Playwright, async_playwright
+from playwright.async_api import Browser, Page, Playwright, async_playwright
 
 from app.core.exceptions import PDFGenerationError, URLFetchBlockedError
-from app.core.paths import DEBUG_DIR
+from app.core.paths import DEBUG_DIR, PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
-_BLOCK_SIGNATURES = (
+_CLOUDFLARE_SIGNATURES = (
     "just a moment",
-    "verify you are human",
     "checking your browser",
     "cf-turnstile",
     "attention required! | cloudflare",
-    "access denied",
-    "g-recaptcha",
-    "hcaptcha",
+    "cloudflare ray id",
+    "cf-browser-verification",
+    "__cf_chl_",
 )
 
-_WINDOWS_CHROME_UA = (
+_CAPTCHA_SIGNATURES = (
+    "verify you are human",
+    "g-recaptcha",
+    "hcaptcha",
+    "captcha",
+    "are you a robot",
+    "verificación de seguridad",
+    "no soy un robot",
+)
+
+_BLOCK_SIGNATURES = (
+    *_CLOUDFLARE_SIGNATURES,
+    *_CAPTCHA_SIGNATURES,
+    "access denied",
+)
+
+_WINDOWS_CHROME_UAS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
+    "Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/132.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/133.0.0.0 Safari/537.36",
 )
+
+_WINDOWS_CHROME_UA = _WINDOWS_CHROME_UAS[0]
+
+_STEALTH_INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+Object.defineProperty(navigator, 'languages', { get: () => ['es-MX', 'es', 'en-US', 'en'] });
+if (!window.chrome) {
+    window.chrome = { runtime: {} };
+}
+"""
 
 
 class PlaywrightManager:
     """Gestiona una instancia compartida de Playwright con carriles aislados PDF/Scraping."""
 
-    def __init__(self, *, max_pdf_concurrency: int = 2, nav_timeout_ms: int = 25000) -> None:
+    def __init__(
+        self,
+        *,
+        max_pdf_concurrency: int = 2,
+        max_concurrent_portals: int = 2,
+        nav_timeout_ms: int = 25000,
+        selector_timeout_ms: int = 10000,
+        jitter_range: tuple[float, float] = (1.5, 4.0),
+        debug_dir: Path = DEBUG_DIR,
+    ) -> None:
         self._playwright: Playwright | None = None
         self._pdf_browser: Browser | None = None
+        self._scraper_browsers: dict[bool, Browser] = {}
         self._lock = asyncio.Lock()
+        self._scraper_lock = asyncio.Lock()
         self._pdf_semaphore = asyncio.Semaphore(max_pdf_concurrency)
+        self._global_scraper_semaphore = asyncio.Semaphore(max_concurrent_portals)
+        self._portal_semaphores: dict[str, asyncio.Semaphore] = {}
         self._nav_timeout_ms = nav_timeout_ms
+        self._selector_timeout_ms = selector_timeout_ms
+        self._jitter_range = jitter_range
+        self._debug_dir = debug_dir
 
     @property
     def is_started(self) -> bool:
         return self._playwright is not None
+
+    @property
+    def nav_timeout_ms(self) -> int:
+        return self._nav_timeout_ms
+
+    @property
+    def selector_timeout_ms(self) -> int:
+        return self._selector_timeout_ms
+
+    @property
+    def debug_dir(self) -> Path:
+        return self._debug_dir
+
+    def _get_portal_semaphore(self, portal: str) -> asyncio.Semaphore:
+        sem = self._portal_semaphores.get(portal)
+        if sem is None:
+            sem = asyncio.Semaphore(1)
+            self._portal_semaphores[portal] = sem
+        return sem
 
     async def start(self) -> None:
         async with self._lock:
@@ -53,6 +122,13 @@ class PlaywrightManager:
                 self._playwright = await async_playwright().start()
 
     async def stop(self) -> None:
+        async with self._scraper_lock:
+            for browser in list(self._scraper_browsers.values()):
+                try:
+                    await browser.close()
+                except Exception:
+                    pass
+            self._scraper_browsers.clear()
         async with self._lock:
             if self._pdf_browser is not None:
                 try:
@@ -74,6 +150,158 @@ class PlaywrightManager:
                 assert self._playwright is not None
                 self._pdf_browser = await self._playwright.chromium.launch(headless=True)
             return self._pdf_browser
+
+    async def _ensure_scraper_browser(self, *, headless: bool = True) -> Browser:
+        """Carril aislado para scraping (soporta headless=True y headless=False por ejecución)."""
+        await self.start()
+        async with self._scraper_lock:
+            browser = self._scraper_browsers.get(headless)
+            if browser is None or not browser.is_connected():
+                assert self._playwright is not None
+                browser = await self._playwright.chromium.launch(
+                    headless=headless,
+                    args=[
+                        "--disable-blink-features=AutomationControlled",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ],
+                )
+                self._scraper_browsers[headless] = browser
+            return browser
+
+    async def human_jitter(
+        self,
+        min_seconds: float | None = None,
+        max_seconds: float | None = None,
+    ) -> float:
+        """Espera aleatoria anti-detección (1.5s-4.0s por defecto)."""
+        low = self._jitter_range[0] if min_seconds is None else min_seconds
+        high = self._jitter_range[1] if max_seconds is None else max_seconds
+        if high <= 0:
+            return 0.0
+        delay = random.uniform(max(0.0, low), max(low, high))
+        await asyncio.sleep(delay)
+        return delay
+
+    @staticmethod
+    def build_anti_detection_context_kwargs() -> dict[str, Any]:
+        """Genera parámetros anti-detección de Chrome Windows + es-MX + viewport aleatorio."""
+        width = random.randint(1366, 1920)
+        height = random.randint(768, 1080)
+        return {
+            "user_agent": random.choice(_WINDOWS_CHROME_UAS),
+            "locale": "es-MX",
+            "timezone_id": "America/Mexico_City",
+            "viewport": {"width": width, "height": height},
+            "extra_http_headers": {
+                "Accept-Language": "es-MX,es;q=0.9,en-US;q=0.8,en;q=0.7",
+            },
+        }
+
+    @asynccontextmanager
+    async def scraper_page(
+        self,
+        portal: str,
+        *,
+        headless: bool = True,
+    ) -> AsyncIterator[Page]:
+        """Abre contexto y página aislados para un portal aplicando semáforos y anti-detección."""
+        portal_sem = self._get_portal_semaphore(portal)
+        async with self._global_scraper_semaphore:
+            async with portal_sem:
+                browser = await self._ensure_scraper_browser(headless=headless)
+                context = None
+                page = None
+                try:
+                    context = await browser.new_context(**self.build_anti_detection_context_kwargs())
+                    await context.add_init_script(_STEALTH_INIT_SCRIPT)
+                    page = await context.new_page()
+                    page.set_default_navigation_timeout(self._nav_timeout_ms)
+                    page.set_default_timeout(self._selector_timeout_ms)
+                    yield page
+                finally:
+                    if page is not None:
+                        try:
+                            await page.close()
+                        except Exception:
+                            pass
+                    if context is not None:
+                        try:
+                            await context.close()
+                        except Exception:
+                            pass
+
+    @staticmethod
+    def classify_block(status_code: int, html: str, body_text: str = "") -> tuple[str, str] | None:
+        """Detecta Cloudflare, CAPTCHA o HTTP de bloqueo devolviendo (error_type, reason)."""
+        low_html = html.lower()
+        low_text = body_text.lower()
+        combined = f"{low_html}\n{low_text}"
+
+        for sig in _CLOUDFLARE_SIGNATURES:
+            if sig in combined:
+                return "cloudflare", f"Desafío Cloudflare detectado ('{sig}')."
+
+        for sig in _CAPTCHA_SIGNATURES:
+            if sig in combined:
+                return "captcha", f"Desafío CAPTCHA detectado ('{sig}')."
+
+        if status_code >= 400:
+            return "http_error", f"Respuesta HTTP {status_code} del portal."
+
+        if "access denied" in combined and len(body_text.strip()) < 400:
+            return "http_error", "Acceso denegado detectado en la página."
+
+        return None
+
+    async def capture_debug_evidence(
+        self,
+        page: Page | None,
+        *,
+        portal: str,
+        html_fallback: str | None = None,
+        debug_dir: Path | None = None,
+    ) -> tuple[str | None, str | None]:
+        """Guarda captura PNG y volcado HTML en storage/debug/{portal}_{timestamp}.{png,html}."""
+        target_dir = debug_dir or self._debug_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+        safe_portal = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in portal.lower())
+        png_file = target_dir / f"{safe_portal}_{ts}.png"
+        html_file = target_dir / f"{safe_portal}_{ts}.html"
+
+        screenshot_rel: str | None = None
+        html_rel: str | None = None
+
+        if page is not None:
+            try:
+                await page.screenshot(path=str(png_file), full_page=True, timeout=10000)
+                screenshot_rel = self._to_artifact_path(png_file)
+            except Exception as exc:
+                logger.warning("No se pudo guardar screenshot de depuración (%s): %s", portal, exc)
+
+            try:
+                html_dump = await page.content()
+                html_file.write_text(html_dump, encoding="utf-8")
+                html_rel = self._to_artifact_path(html_file)
+            except Exception as exc:
+                logger.warning("No se pudo guardar HTML de depuración (%s): %s", portal, exc)
+
+        if html_rel is None and html_fallback is not None:
+            try:
+                html_file.write_text(html_fallback, encoding="utf-8")
+                html_rel = self._to_artifact_path(html_file)
+            except Exception as exc:
+                logger.warning("No se pudo guardar HTML fallback (%s): %s", portal, exc)
+
+        return screenshot_rel, html_rel
+
+    @staticmethod
+    def _to_artifact_path(file_path: Path) -> str:
+        try:
+            return file_path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+        except ValueError:
+            return file_path.as_posix()
 
     async def render_html_to_pdf(self, html_content: str) -> bytes:
         """Renderiza HTML/CSS semántico a bytes PDF esperando document.fonts.ready."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,10 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import config as config_routes
+from app.api.routes import debug as debug_routes
 from app.api.routes import documents as documents_routes
 from app.api.routes import health as health_routes
 from app.api.routes import jobs as jobs_routes
 from app.api.routes import llm as llm_routes
+from app.api.routes import search as search_routes
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
     ConfigValidationError,
@@ -26,12 +29,14 @@ from app.core.exceptions import (
     URLFetchBlockedError,
 )
 from app.core.logging import configure_logging
-from app.core.paths import OUTPUTS_DIR, ensure_storage_dirs
+from app.core.paths import DEBUG_DIR, OUTPUTS_DIR, ensure_storage_dirs
+from app.domain.ports.job_scraper import BaseJobScraper
 from app.infrastructure.database.repositories import ConfigRepository
 from app.infrastructure.database.session import DatabaseManager
 from app.infrastructure.llm.factory import LLMRouter
 from app.infrastructure.pdf.harvard_generator import HarvardPDFGenerator
 from app.infrastructure.playwright_manager import PlaywrightManager
+from app.infrastructure.scrapers import build_default_scraper_registry
 
 
 def create_app(
@@ -40,6 +45,9 @@ def create_app(
     config_repo: ConfigRepository | None = None,
     llm_router: LLMRouter | None = None,
     outputs_root: Path | None = None,
+    debug_dir: Path | None = None,
+    playwright_manager: PlaywrightManager | None = None,
+    scraper_registry: dict[str, BaseJobScraper] | None = None,
     start_playwright_on_startup: bool = True,
 ) -> FastAPI:
     configure_logging()
@@ -49,8 +57,17 @@ def create_app(
     db_manager = DatabaseManager(app_settings.database_url)
     cfg_repo = config_repo or ConfigRepository()
     router_llm = llm_router or LLMRouter(app_settings)
-    pw_manager = PlaywrightManager(nav_timeout_ms=app_settings.scraper_nav_timeout_ms)
+    pw_manager = playwright_manager or PlaywrightManager(
+        nav_timeout_ms=app_settings.scraper_nav_timeout_ms,
+        debug_dir=debug_dir or DEBUG_DIR,
+    )
     pdf_gen = HarvardPDFGenerator(pw_manager)
+    scrapers = (
+        scraper_registry
+        if scraper_registry is not None
+        else build_default_scraper_registry(pw_manager)
+    )
+    background_tasks: set[asyncio.Task[None]] = set()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -60,13 +77,20 @@ def create_app(
         try:
             yield
         finally:
-            await pw_manager.stop()
+            if background_tasks:
+                for task in list(background_tasks):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*list(background_tasks), return_exceptions=True)
+                background_tasks.clear()
+            if playwright_manager is None:
+                await pw_manager.stop()
             await db_manager.close()
 
     app = FastAPI(
         title="JobHunt AI Matcher & ATS Generator",
-        version="0.2.0",
-        description="Backend local Windows para matching de vacantes y generación bilingüe de PDFs Harvard ATS.",
+        version="0.3.0",
+        description="Backend local Windows para scraping modular, matching de vacantes y generación bilingüe de PDFs Harvard ATS.",
         lifespan=lifespan,
     )
 
@@ -77,6 +101,9 @@ def create_app(
     app.state.playwright_manager = pw_manager
     app.state.pdf_generator = pdf_gen
     app.state.outputs_root = outputs_root or OUTPUTS_DIR
+    app.state.debug_dir = debug_dir or DEBUG_DIR
+    app.state.scraper_registry = scrapers
+    app.state.background_tasks = background_tasks
 
     app.add_middleware(
         CORSMiddleware,
@@ -120,6 +147,8 @@ def create_app(
     app.include_router(config_routes.router)
     app.include_router(jobs_routes.router)
     app.include_router(documents_routes.router)
+    app.include_router(search_routes.router)
+    app.include_router(debug_routes.router)
 
     return app
 

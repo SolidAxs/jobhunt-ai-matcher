@@ -12,6 +12,7 @@ from app.domain.models.match import ModalityType
 
 SearchLanguageFilter = Literal["es", "en", "both"]
 SearchRunStatus = Literal["queued", "running", "completed", "partial_error", "failed"]
+ScrapeErrorType = Literal["captcha", "cloudflare", "timeout", "selector_changed", "http_error"]
 
 
 class LLMProviderStatus(BaseModel):
@@ -55,3 +56,34 @@ class SearchRunSummary(BaseModel):
     total_matched: int
     started_at: datetime
     finished_at: datetime | None = None
+
+
+class SearchRunAcceptedResponse(BaseModel):
+    run_id: str
+    status: Literal["queued"] = "queued"
+
+
+class DebugArtifactInfo(BaseModel):
+    id: str
+    search_run_id: str | None = None
+    portal: str
+    target_url: str
+    error_type: ScrapeErrorType
+    error_message: str
+    screenshot_path: str | None = None
+    html_path: str | None = None
+    created_at: datetime
+
+
+class SearchRunDetail(SearchRunSummary):
+    debug_artifacts: list[DebugArtifactInfo] = Field(default_factory=list)
+
+
+class SearchRunListResponse(BaseModel):
+    items: list[SearchRunSummary]
+    total: int
+
+
+class DebugArtifactListResponse(BaseModel):
+    items: list[DebugArtifactInfo]
+    total: int
