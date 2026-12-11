@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-import html
 import re
 from dataclasses import dataclass
 
 from app.domain.models.cv import HardConstraints
-from app.domain.models.document import AdaptedCVPayload, AdaptedCoverLetterPayload
+from app.domain.models.document import (
+    AdaptedCVPayload,
+    AdaptedCoverLetterPayload,
+    sanitize_cover_letter_text_fields,
+    sanitize_cv_text_fields,
+    strip_html_and_markdown,
+)
 
 
 @dataclass(frozen=True)
@@ -25,29 +30,9 @@ _BRIDGE_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Sanitizador estricto: conserva únicamente <strong> y </strong>
-_STRONG_OPEN_PLACEHOLDER = "___STRONG_OPEN___"
-_STRONG_CLOSE_PLACEHOLDER = "___STRONG_CLOSE___"
-_ALLOWED_STRONG_OPEN_RE = re.compile(r"<\s*strong\s*>", re.IGNORECASE)
-_ALLOWED_STRONG_CLOSE_RE = re.compile(r"<\s*/\s*strong\s*>", re.IGNORECASE)
-
-
 def sanitize_highlight_html(text: str) -> str:
-    """Escapa cualquier HTML excepto <strong>...</strong> balanceado."""
-    temp = _ALLOWED_STRONG_OPEN_RE.sub(_STRONG_OPEN_PLACEHOLDER, text)
-    temp = _ALLOWED_STRONG_CLOSE_RE.sub(_STRONG_CLOSE_PLACEHOLDER, temp)
-    escaped = html.escape(temp, quote=False)
-    restored = escaped.replace(_STRONG_OPEN_PLACEHOLDER, "<strong>").replace(
-        _STRONG_CLOSE_PLACEHOLDER, "</strong>"
-    )
-    # Balancear etiquetas si el LLM dejó un <strong> sin cerrar
-    opens = restored.count("<strong>")
-    closes = restored.count("</strong>")
-    if opens > closes:
-        restored += "</strong>" * (opens - closes)
-    elif closes > opens:
-        restored = restored.replace("</strong>", "", closes - opens)
-    return restored
+    """Elimina cualquier etiqueta HTML (incluido <strong>) y marcadores Markdown dejando texto plano limpio."""
+    return strip_html_and_markdown(text)
 
 
 def _build_rules(constraints: HardConstraints) -> list[ForbiddenRule]:
@@ -80,10 +65,11 @@ def _build_rules(constraints: HardConstraints) -> list[ForbiddenRule]:
                 )
             )
         elif "playwright" in low or "cypress" in low or "selenium" in low:
+            e2e_terms = [term for term in ("playwright", "cypress", "selenium") if term in low]
             rules.append(
                 ForbiddenRule(
                     raw,
-                    re.compile(r"\b(?:playwright|cypress|selenium)\b", re.IGNORECASE),
+                    re.compile(rf"\b(?:{'|'.join(e2e_terms)})\b", re.IGNORECASE),
                     "E2E_Testing",
                 )
             )
@@ -161,6 +147,10 @@ class VeracityGuard:
             chunks.extend(exp.highlights_html)
         for cat in payload.skill_categories:
             chunks.extend(cat.items)
+        for proj in payload.featured_projects:
+            chunks.append(proj.name)
+            chunks.append(proj.description)
+            chunks.extend(proj.tech_stack)
         for lang in payload.languages:
             chunks.append(f"{lang.language} {lang.level}")
 
@@ -170,24 +160,41 @@ class VeracityGuard:
         return list(dict.fromkeys(found))
 
     def sanitize_cv_payload(self, payload: AdaptedCVPayload) -> AdaptedCVPayload:
-        """Aplica sanitización HTML estricta y remueve skills/sinónimos prohibidos."""
-        cleaned = payload.model_copy(deep=True)
+        """Limpia HTML/Markdown de todos los campos del CV y remueve skills/sinónimos prohibidos."""
+        cleaned = sanitize_cv_text_fields(payload)
         for exp in cleaned.experiences:
             exp.highlights_html = [
-                sanitize_highlight_html(self._strip_forbidden_inline(h))
+                strip_html_and_markdown(self._strip_forbidden_inline(h))
                 for h in exp.highlights_html
+                if h.strip()
             ]
         for cat in cleaned.skill_categories:
             cat.items = [
                 item for item in cat.items if not self.find_violations(item, allow_honest_bridges=False)
             ]
         cleaned.skill_categories = [c for c in cleaned.skill_categories if c.items]
+        for proj in cleaned.featured_projects:
+            proj.description = strip_html_and_markdown(self._strip_forbidden_inline(proj.description))
+            proj.tech_stack = self.filter_keywords(proj.tech_stack)
         cleaned.llm_suggested_confirmed_synonyms = self.filter_keywords(
             cleaned.llm_suggested_confirmed_synonyms
         )
-        cleaned.target_role_subtitle = self._strip_forbidden_inline(cleaned.target_role_subtitle)
-        cleaned.professional_summary = self._strip_forbidden_inline(cleaned.professional_summary)
+        cleaned.target_role_subtitle = strip_html_and_markdown(
+            self._strip_forbidden_inline(cleaned.target_role_subtitle)
+        )
+        cleaned.professional_summary = strip_html_and_markdown(
+            self._strip_forbidden_inline(cleaned.professional_summary)
+        )
         return cleaned
+
+    def sanitize_cover_letter_payload(
+        self,
+        payload: AdaptedCoverLetterPayload,
+        *,
+        full_name: str | None = None,
+    ) -> AdaptedCoverLetterPayload:
+        """Limpia HTML, Markdown y firmas duplicadas de todos los campos de la carta de presentación."""
+        return sanitize_cover_letter_text_fields(payload, full_name=full_name)
 
     def validate_cover_letter(self, payload: AdaptedCoverLetterPayload) -> list[str]:
         paragraphs = [

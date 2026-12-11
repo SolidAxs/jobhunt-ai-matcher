@@ -17,9 +17,11 @@ class PIISanitizer:
         sanitized_projects: list[dict[str, Any]] = []
         for proj in cv.featured_projects:
             proj_dict = proj.model_dump()
-            proj_url = proj.url.strip().rstrip("/").lower()
+            proj_url = (proj.url or "").strip().rstrip("/").lower()
             if portfolio_clean and proj_url == portfolio_clean:
                 proj_dict["url"] = "[PORTFOLIO_URL_OMITTED]"
+            elif not proj_url:
+                proj_dict["url"] = ""
             sanitized_projects.append(proj_dict)
 
         return {
@@ -36,6 +38,7 @@ class PIISanitizer:
             },
             "summaries": cv.summaries.model_dump(),
             "skills": cv.skills.model_dump(),
+            "soft_skills": list(cv.soft_skills),
             "experience": [exp.model_dump() for exp in cv.experience],
             "featured_projects": sanitized_projects,
             "education": [edu.model_dump() for edu in cv.education],
@@ -52,6 +55,7 @@ class PIISanitizer:
             "phone": cv.personal_info.phone,
             "location": cv.personal_info.location,
             "linkedin": cv.personal_info.linkedin,
+            "github": (cv.personal_info.github or "").strip(),
             "portfolio": cv.personal_info.portfolio,
             "salary_expectation_mxn_gross": cv.job_preferences.salary_expectation_mxn_gross,
             "salary_expectation_mxn_net": cv.job_preferences.salary_expectation_mxn_net,

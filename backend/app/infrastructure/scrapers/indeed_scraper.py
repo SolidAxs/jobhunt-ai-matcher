@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, quote_plus, urlsplit
 
 from playwright.async_api import Page
@@ -12,6 +13,7 @@ from playwright.async_api import Page
 from app.core.exceptions import ScraperError
 from app.domain.models.job import PortalType, ScrapedJob
 from app.domain.models.search import SearchRunRequest
+from app.infrastructure.playwright_manager import PlaywrightManager
 from app.infrastructure.scrapers.base_playwright_scraper import (
     BasePlaywrightScraper,
     clean_whitespace,
@@ -85,10 +87,26 @@ class IndeedScraper(BasePlaywrightScraper):
     portal_name: PortalType = "indeed"
     base_url = "https://mx.indeed.com"
 
+    def __init__(
+        self,
+        playwright_manager: PlaywrightManager,
+        *,
+        cf_wait_timeout_s: float = 90.0,
+        cf_poll_interval_s: float = 2.0,
+        cf_stabilize_delay_s: float = 2.0,
+    ) -> None:
+        super().__init__(playwright_manager)
+        self._cf_wait_timeout_s = cf_wait_timeout_s
+        self._cf_poll_interval_s = cf_poll_interval_s
+        self._cf_stabilize_delay_s = cf_stabilize_delay_s
+        self._cf_encountered_in_run: bool = False
+
     ready_selectors = (
-        'div.job_seen_beacon',
-        'a.jcs-JobTitle',
-        'a[data-jk]',
+        "div.job_seen_beacon",
+        ".job_seen_beacon",
+        "a[data-jk]",
+        "#mosaic-provider-jobcards",
+        "a.jcs-JobTitle",
         'div[data-testid="slider_item"]',
     )
     fallback_link_selector = 'a[data-jk], a[href*="/rc/clk"], a[href*="/viewjob"]'
@@ -219,12 +237,231 @@ class IndeedScraper(BasePlaywrightScraper):
             keep_query_keys={"jk"},
         )
 
+    async def _has_indeed_content_loaded(
+        self,
+        page: Page,
+        *,
+        expected_mode: Literal["list", "detail", "any"] = "any",
+    ) -> bool:
+        """Verifica estrictamente que exista un selector de contenido válido de Indeed en el DOM."""
+        list_selectors = (
+            ".job_seen_beacon",
+            "a[data-jk]",
+            "#mosaic-provider-jobcards",
+            "a.jcs-JobTitle",
+            'div[data-testid="slider_item"]',
+        )
+        detail_selectors = (
+            "#jobDescriptionText",
+            '[data-testid="viewjob-job-content"]',
+            ".simple-job-description-html",
+            "div.jobsearch-jobDescriptionText",
+        )
+        if expected_mode == "list":
+            check_selectors = list_selectors
+        elif expected_mode == "detail":
+            check_selectors = detail_selectors
+        else:
+            check_selectors = (*list_selectors, *detail_selectors)
+
+        try:
+            return bool(
+                await page.evaluate(
+                    """(selectors) => {
+                        for (const sel of selectors) {
+                            try {
+                                if (document.querySelector(sel)) return true;
+                            } catch (_) {}
+                        }
+                        return false;
+                    }""",
+                    list(check_selectors),
+                )
+            )
+        except Exception:
+            return False
+
+    async def _has_cf_clearance_cookie(self, page: Page) -> bool:
+        """Verifica si la cookie cf_clearance ya fue emitida en el contexto persistente."""
+        try:
+            cookies = await page.context.cookies()
+            return any(c.get("name") == "cf_clearance" and bool(c.get("value")) for c in cookies)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _is_blank_or_indeed_home(current_url: str, body_text: str) -> bool:
+        clean_url = (current_url or "").strip().lower()
+        if not clean_url or clean_url == "about:blank":
+            return True
+        parsed = urlsplit(clean_url)
+        if parsed.netloc.endswith("indeed.com") and parsed.path in ("", "/"):
+            return True
+        return len((body_text or "").strip()) < 30
+
+    async def _wait_for_cloudflare_resolution(
+        self,
+        page: Page,
+        *,
+        target_url: str,
+        expected_mode: Literal["list", "detail", "any"] = "any",
+    ) -> bool:
+        """Congela toda navegación hasta 90s esperando contenido real de Indeed y 2s de estabilización."""
+        timeout_s = max(0.0, self._cf_wait_timeout_s)
+        poll_s = max(0.05, self._cf_poll_interval_s)
+        stabilize_s = max(0.0, self._cf_stabilize_delay_s)
+
+        notice = (
+            f"[indeed] Reto Cloudflare/verificación humana detectado en {target_url}. "
+            f"Navegación congelada hasta {int(timeout_s)}s: resuelve el reto manualmente y espera a que carguen las vacantes..."
+        )
+        print(notice, flush=True)
+        logger.warning(notice)
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        recovered_redirect_once = False
+
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(poll_s, remaining))
+
+            try:
+                html = await page.content()
+                body_text = (
+                    await page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                ).strip()
+                current_url = page.url or ""
+            except Exception:
+                # La página puede estar recargando tras marcar la casilla humana; seguir esperando sin navegar
+                continue
+
+            block = self._pw.classify_block(200, html, body_text)
+            still_blocked = block is not None and block[0] in ("cloudflare", "captcha")
+            if still_blocked:
+                continue
+
+            # Condición estricta: NO salir solo porque desapareció cf-turnstile; exigir selector real de Indeed
+            has_valid_content = await self._has_indeed_content_loaded(page, expected_mode=expected_mode)
+            if has_valid_content:
+                if stabilize_s > 0:
+                    await asyncio.sleep(stabilize_s)
+                # Re-verificar tras los 2s de estabilización que no volvió a saltar Cloudflare
+                try:
+                    post_html = await page.content()
+                    post_text = (
+                        await page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                    ).strip()
+                except Exception:
+                    continue
+                post_block = self._pw.classify_block(200, post_html, post_text)
+                if post_block is not None and post_block[0] in ("cloudflare", "captcha"):
+                    continue
+                if await self._has_indeed_content_loaded(page, expected_mode=expected_mode):
+                    resolved_msg = (
+                        "[indeed] Reto Cloudflare resuelto y contenido real de Indeed estabilizado. "
+                        "Reanudando extracción (perfil persistente conservado)."
+                    )
+                    print(resolved_msg, flush=True)
+                    logger.info(resolved_msg)
+                    return True
+                continue
+
+            # Si tras resolver quedó en blanco o redirigió al inicio de Indeed:
+            # esperar a que exista la cookie cf_clearance antes de hacer un único retorno tranquilo (sin bucle goto)
+            if (
+                not recovered_redirect_once
+                and target_url.startswith(("http://", "https://"))
+                and self._is_blank_or_indeed_home(current_url, body_text)
+            ):
+                if await self._has_cf_clearance_cookie(page):
+                    recovered_redirect_once = True
+                    if stabilize_s > 0:
+                        await asyncio.sleep(stabilize_s)
+                    try:
+                        logger.info(
+                            "[indeed] Cookie cf_clearance detectada tras redirección/página vacía; "
+                            "regresando una sola vez a %s.",
+                            target_url,
+                        )
+                        await page.goto(
+                            target_url,
+                            wait_until="domcontentloaded",
+                            timeout=self._pw.nav_timeout_ms,
+                        )
+                    except Exception:
+                        pass
+
+        timeout_msg = (
+            f"[indeed] Transcurrieron {int(timeout_s)}s sin detectar contenido válido de Indeed tras Cloudflare en {target_url}."
+        )
+        print(timeout_msg, flush=True)
+        logger.warning(timeout_msg)
+        return False
+
+    async def _check_page_block(
+        self,
+        page: Page,
+        *,
+        target_url: str,
+        status_code: int,
+        headless: bool = True,
+        expected_mode: Literal["list", "detail", "any"] = "any",
+    ) -> None:
+        html = await page.content()
+        body_text = (
+            await page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+        ).strip()
+        block = self._pw.classify_block(status_code, html, body_text)
+        if block is None:
+            return
+
+        error_type, reason = block
+        low_combined = f"{html.lower()}\n{body_text.lower()}"
+        is_cf_or_human_gate = error_type == "cloudflare" or (
+            error_type == "captcha" and ("verify you are human" in low_combined or "cf-turnstile" in low_combined)
+        )
+
+        if is_cf_or_human_gate:
+            self._cf_encountered_in_run = True
+
+        if not headless and is_cf_or_human_gate:
+            resolved = await self._wait_for_cloudflare_resolution(
+                page,
+                target_url=target_url,
+                expected_mode=expected_mode,
+            )
+            if resolved:
+                return
+            error_type = (
+                "cloudflare"
+                if ("cf-turnstile" in low_combined or "cloudflare" in low_combined or error_type == "cloudflare")
+                else error_type
+            )
+
+        screenshot_path, html_path = await self._pw.capture_debug_evidence(
+            page,
+            portal=self.portal_name,
+            html_fallback=html,
+        )
+        raise ScraperError(
+            f"[{self.portal_name}] {reason} URL: {target_url}",
+            portal=self.portal_name,
+            target_url=target_url,
+            error_type=error_type,
+            screenshot_path=screenshot_path,
+            html_path=html_path,
+        )
+
     async def _try_extract_from_split_pane(
         self,
         page: Page,
         *,
         card: dict[str, Any],
         card_index: int,
+        headless: bool = True,
     ) -> ScrapedJob | None:
         """Hace clic en la tarjeta izquierda y extrae el detalle desde el panel derecho sin abrir /viewjob."""
         jk = card.get("external_id")
@@ -305,7 +542,13 @@ class IndeedScraper(BasePlaywrightScraper):
             await page.wait_for_timeout(800)
 
         # Verificar si saltó Cloudflare/CAPTCHA dentro del panel o página
-        await self._check_page_block(page, target_url=page.url, status_code=200)
+        await self._check_page_block(
+            page,
+            target_url=page.url,
+            status_code=200,
+            headless=headless,
+            expected_mode="detail",
+        )
 
         pane = await page.evaluate(_EXTRACT_INDEED_RIGHT_PANE_JS)
         pane_html = pane.get("pane_html") or ""
@@ -313,18 +556,30 @@ class IndeedScraper(BasePlaywrightScraper):
             block = self._pw.classify_block(200, pane_html, pane.get("description_full") or "")
             if block is not None:
                 error_type, reason = block
-                screenshot_path, html_path = await self._pw.capture_debug_evidence(
-                    page,
-                    portal=self.portal_name,
-                )
-                raise ScraperError(
-                    f"[indeed] {reason} URL: {page.url}",
-                    portal=self.portal_name,
-                    target_url=page.url,
-                    error_type=error_type,
-                    screenshot_path=screenshot_path,
-                    html_path=html_path,
-                )
+                if error_type in ("cloudflare", "captcha"):
+                    self._cf_encountered_in_run = True
+                resolved = False
+                if not headless and error_type in ("cloudflare", "captcha"):
+                    resolved = await self._wait_for_cloudflare_resolution(
+                        page,
+                        target_url=page.url,
+                        expected_mode="detail",
+                    )
+                    if resolved:
+                        pane = await page.evaluate(_EXTRACT_INDEED_RIGHT_PANE_JS)
+                if not resolved:
+                    screenshot_path, html_path = await self._pw.capture_debug_evidence(
+                        page,
+                        portal=self.portal_name,
+                    )
+                    raise ScraperError(
+                        f"[indeed] {reason} URL: {page.url}",
+                        portal=self.portal_name,
+                        target_url=page.url,
+                        error_type=error_type,
+                        screenshot_path=screenshot_path,
+                        html_path=html_path,
+                    )
 
         description = (pane.get("description_full") or "").strip()
         if not description:
@@ -364,13 +619,14 @@ class IndeedScraper(BasePlaywrightScraper):
         *,
         job_url: str,
         card: dict[str, Any],
+        headless: bool = True,
     ) -> ScrapedJob:
         """Fallback a /viewjob?jk=... en pestaña auxiliar solo si el panel lateral no cargó."""
         detail_page = await page.context.new_page()
         detail_page.set_default_navigation_timeout(self._pw.nav_timeout_ms)
         detail_page.set_default_timeout(self._pw.selector_timeout_ms)
         try:
-            await self._navigate_and_validate(detail_page, job_url)
+            await self._navigate_and_validate(detail_page, job_url, headless=headless)
             await self._wait_for_any_selector(detail_page, self.detail_description_selectors)
             return await self.extract_detail_from_page(
                 detail_page,
@@ -387,14 +643,21 @@ class IndeedScraper(BasePlaywrightScraper):
         """Busca en Indeed México priorizando panel dividido para evitar saltos innecesarios a /viewjob."""
         collected: list[ScrapedJob] = []
         seen_urls: set[str] = set()
+        self._cf_encountered_in_run = False
 
-        async with self._pw.scraper_page(self.portal_name, headless=request.headless) as page:
+        async with self._pw.scraper_page(
+            self.portal_name,
+            headless=request.headless,
+            persistent_profile=True,
+        ) as page:
             for keyword in request.keywords:
                 if len(collected) >= request.max_per_portal:
                     break
 
                 search_url = self.build_search_url(keyword, request)
-                await self._navigate_and_validate(page, search_url)
+                # Si falla por Cloudflare sin resolverse, _navigate_and_validate propaga ScraperError
+                # abortando inmediatamente el resto de keywords de Indeed en esta corrida.
+                await self._navigate_and_validate(page, search_url, headless=request.headless)
                 await self._wait_for_any_selector(page, self.ready_selectors)
 
                 cards = await self.extract_cards_from_page(page)
@@ -432,25 +695,52 @@ class IndeedScraper(BasePlaywrightScraper):
                     if job_url:
                         seen_urls.add(job_url)
 
-                    # 1. Intentar extracción directa en panel dividido (sin navegar a /viewjob)
+                    # 1. Extraer únicamente desde panel dividido con pausas humanas (2.5s-5.0s)
                     job = await self._try_extract_from_split_pane(
                         page,
                         card=card,
                         card_index=idx,
+                        headless=request.headless,
                     )
                     if job is not None:
                         collected.append(job)
                         keyword_added += 1
-                        await self._pw.human_jitter(0.6, 1.4)
+                        if self._pw.jitter_enabled:
+                            await self._pw.human_jitter(2.5, 5.0)
                         continue
 
-                    # 2. Fallback a /viewjob?jk=... solo si el panel lateral no cargó
+                    # 2. Deshabilitar fallback automático a /viewjob?jk=... si Cloudflare ya apareció en esta corrida
+                    if self._cf_encountered_in_run:
+                        logger.info(
+                            "[indeed] Omitiendo fallback /viewjob para '%s' porque Cloudflare ya apareció en esta corrida.",
+                            card.get("title"),
+                        )
+                        if card.get("snippet"):
+                            collected.append(
+                                ScrapedJob(
+                                    portal=self.portal_name,
+                                    source_mode="scrape",
+                                    external_id=card.get("external_id"),
+                                    url=job_url,
+                                    title=card["title"],
+                                    company=card["company"],
+                                    salary_raw=card.get("salary_raw"),
+                                    location_raw=card.get("location_raw"),
+                                    description_full=card["snippet"],
+                                    published_at_raw=card.get("published_at_raw"),
+                                )
+                            )
+                            keyword_added += 1
+                        continue
+
+                    # Fallback a /viewjob?jk=... solo si Cloudflare NO ha aparecido en la corrida
                     if job_url:
                         try:
                             fallback_job = await self._fetch_detail_fallback_tab(
                                 page,
                                 job_url=job_url,
                                 card=card,
+                                headless=request.headless,
                             )
                             collected.append(fallback_job)
                             keyword_added += 1

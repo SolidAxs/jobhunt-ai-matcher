@@ -27,6 +27,21 @@ class LLMGenerationError(JobHuntError):
     """Error al generar o validar salida estructurada de un LLM."""
 
 
+class LLMTransientError(LLMGenerationError):
+    """Error transitorio recuperable del proveedor LLM (500/502/503/504, UNAVAILABLE, timeout o red)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason_code: str = "TRANSIENT",
+        retryable_same_provider: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+        self.retryable_same_provider = retryable_same_provider
+
+
 class VeracityViolationError(JobHuntError):
     """Violación detectada contra hard_constraints de base_cv.yaml."""
 

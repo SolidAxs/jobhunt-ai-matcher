@@ -36,11 +36,23 @@ class ATSSynonymEngine:
         self._confirmed_skills = cv.extract_confirmed_skills()
         self._confirmed_lower = {s.lower(): s for s in self._confirmed_skills}
 
-        # Mapa normalizado solo de claves presentes en skills confirmadas del CV
+        # Contar cuántas claves comparten cada variante para no activar grupos ambiguos (ej. "SQL")
+        variant_group_count: dict[str, int] = {}
+        for variants in synonyms_map.values():
+            for v in {x.strip().lower() for x in variants if x.strip()}:
+                variant_group_count[v] = variant_group_count.get(v, 0) + 1
+
+        # Mapa normalizado solo de claves presentes en skills confirmadas del CV (canónica o variante única)
         self._allowed_synonym_groups: dict[str, list[str]] = {}
         self._all_allowed_variants_lower: set[str] = set(self._confirmed_lower.keys())
         for canonical, variants in synonyms_map.items():
-            if canonical.lower() in self._confirmed_lower:
+            canonical_low = canonical.strip().lower()
+            matched_via_unique_variant = any(
+                v.strip().lower() in self._confirmed_lower
+                and variant_group_count.get(v.strip().lower(), 0) == 1
+                for v in variants
+            )
+            if canonical_low in self._confirmed_lower or matched_via_unique_variant:
                 safe_variants = self._veracity.filter_keywords(variants)
                 if safe_variants:
                     self._allowed_synonym_groups[canonical] = safe_variants

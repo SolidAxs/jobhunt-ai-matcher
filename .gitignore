@@ -1,4 +1,4 @@
-﻿# Python
+# Python
 __pycache__/
 *.pyc
 .venv/
@@ -13,6 +13,7 @@ frontend/dist/
 storage/db/*.db*
 storage/outputs/*
 storage/debug/*
+storage/browser_profiles/
 !storage/db/.gitkeep
 !storage/outputs/.gitkeep
 !storage/debug/.gitkeep

@@ -17,6 +17,7 @@ DB_DIR = STORAGE_DIR / "db"
 DB_PATH = DB_DIR / "jobhunt.db"
 DEBUG_DIR = STORAGE_DIR / "debug"
 OUTPUTS_DIR = STORAGE_DIR / "outputs"
+BROWSER_PROFILES_DIR = STORAGE_DIR / "browser_profiles"
 
 TEMPLATES_DIR = BACKEND_DIR / "app" / "infrastructure" / "pdf" / "templates"
 FONTS_DIR = TEMPLATES_DIR / "fonts"
@@ -33,7 +34,7 @@ _WINDOWS_RESERVED = {
 
 def ensure_storage_dirs() -> None:
     """Crea los directorios de almacenamiento si no existen."""
-    for directory in (DB_DIR, DEBUG_DIR, OUTPUTS_DIR):
+    for directory in (DB_DIR, DEBUG_DIR, OUTPUTS_DIR, BROWSER_PROFILES_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
 

@@ -14,8 +14,10 @@ from app.core.exceptions import (
     LLMGenerationError,
     LLMProviderNotConfiguredError,
     LLMRateLimitError,
+    LLMTransientError,
 )
 from app.domain.ports.llm_provider import BaseLLMProvider, LLMResult
+from app.infrastructure.llm.transient import classify_transient_llm_error
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -24,14 +26,6 @@ _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 def _strip_json_fences(raw: str) -> str:
     return _JSON_FENCE_RE.sub("", raw.strip()).strip()
-
-
-def _is_rate_limit_exception(exc: Exception) -> bool:
-    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    if status_code == 429:
-        return True
-    msg = str(exc).lower()
-    return "429" in msg or "resource_exhausted" in msg or "rate limit" in msg or "quota" in msg
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -79,8 +73,18 @@ class GeminiProvider(BaseLLMProvider):
                 parsed = response_model.model_validate_json(cleaned)
                 return LLMResult(data=parsed, provider="gemini", model=active_model)
             except Exception as exc:
-                if _is_rate_limit_exception(exc):
-                    raise LLMRateLimitError(f"Gemini HTTP 429 / cuota agotada ({active_model}): {exc}") from exc
+                classified = classify_transient_llm_error(exc)
+                if classified is not None:
+                    kind, reason_code, retryable = classified
+                    if kind == "rate_limit":
+                        raise LLMRateLimitError(
+                            f"Gemini HTTP 429 / cuota agotada ({active_model}): {exc}"
+                        ) from exc
+                    raise LLMTransientError(
+                        f"Gemini {reason_code} ({active_model}): {exc}",
+                        reason_code=reason_code,
+                        retryable_same_provider=retryable,
+                    ) from exc
                 last_error = exc
                 if attempt == 0 and isinstance(exc, (ValidationError, json.JSONDecodeError, ValueError)):
                     prompt_to_send = (

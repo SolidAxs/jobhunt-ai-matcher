@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from pydantic import BaseModel, Field
+from typing import Optional
+from pydantic import BaseModel, Field, field_validator
 
 
 class PersonalInfo(BaseModel):
@@ -14,9 +15,17 @@ class PersonalInfo(BaseModel):
     phone: str
     location: str
     linkedin: str
+    github: Optional[str] = ""
     portfolio: str
     years_of_experience: int
     tech_lead_years: str
+
+    @field_validator("github", mode="before")
+    @classmethod
+    def _normalize_optional_github(cls, value: object) -> Optional[str]:
+        if value is None:
+            return None
+        return str(value).strip()
 
 
 class JobPreferences(BaseModel):
@@ -59,10 +68,27 @@ class ExperienceItem(BaseModel):
 
 class FeaturedProject(BaseModel):
     name: str
-    url: str
-    year: str
+    url: Optional[str] = ""
+    year: str = Field(
+        description="Año o rango de fechas del proyecto (ej. '2026' o 'Noviembre 2025 - Marzo 2026')."
+    )
+    always_include: bool = False
     description: str
     tech_stack: list[str] = Field(default_factory=list)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _normalize_optional_url(cls, value: object) -> Optional[str]:
+        if value is None:
+            return None
+        return str(value).strip()
+
+    @field_validator("year", mode="before")
+    @classmethod
+    def _normalize_year(cls, value: object) -> str:
+        if value is None:
+            return ""
+        return str(value).strip()
 
 
 class EducationItem(BaseModel):
@@ -74,6 +100,14 @@ class EducationItem(BaseModel):
 class CertificationItem(BaseModel):
     name: str
     issuer: str
+    url: Optional[str] = ""
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def _normalize_optional_url(cls, value: object) -> Optional[str]:
+        if value is None:
+            return None
+        return str(value).strip()
 
 
 class LanguageItem(BaseModel):
@@ -93,6 +127,7 @@ class BaseCVConfig(BaseModel):
     job_preferences: JobPreferences
     summaries: BilingualSummary
     skills: SkillsConfig
+    soft_skills: list[str] = Field(default_factory=list)
     experience: list[ExperienceItem]
     featured_projects: list[FeaturedProject] = Field(default_factory=list)
     education: list[EducationItem]

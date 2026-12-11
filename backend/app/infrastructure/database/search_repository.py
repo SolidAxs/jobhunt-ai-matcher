@@ -206,6 +206,9 @@ class DebugArtifactRepository:
         await self.session.refresh(orm)
         return orm
 
+    async def get_by_id(self, artifact_id: str) -> ScrapeDebugArtifactORM | None:
+        return await self.session.get(ScrapeDebugArtifactORM, artifact_id)
+
     async def list_artifacts(
         self,
         *,

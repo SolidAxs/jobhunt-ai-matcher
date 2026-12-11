@@ -14,8 +14,10 @@ from app.domain.models.document import (
     GenerateDocumentsRequest,
     GeneratedDocumentInfo,
     GenerationBundleResponse,
+    format_cover_letter_plain_text,
 )
 from app.domain.ports.pdf_generator import BasePDFGenerator
+from app.domain.services.cv_completeness_guard import CVCompletenessGuard
 from app.domain.services.pii_sanitizer import PIISanitizer
 from app.domain.services.synonym_engine import ATSSynonymEngine
 from app.domain.services.veracity_guard import VeracityGuard
@@ -154,6 +156,32 @@ class GenerateDocumentsUseCase:
                 and existing_letter.ats_mode == request.ats_mode
                 and Path(existing_letter.file_path).exists()
             ):
+                if not existing_letter.plain_text and existing_letter.adapted_payload_json:
+                    try:
+                        saved_payload = AdaptedCoverLetterPayload.model_validate_json(
+                            existing_letter.adapted_payload_json
+                        )
+                        backfilled_text = format_cover_letter_plain_text(
+                            saved_payload,
+                            cv.personal_info.full_name,
+                        )
+                        existing_letter = await self._job_repo.upsert_document(
+                            job_offer_id=job.id,
+                            doc_type="cover_letter",
+                            language=lang,
+                            ats_mode=request.ats_mode,
+                            llm_provider=existing_letter.llm_provider,
+                            llm_model=existing_letter.llm_model,
+                            output_dir=existing_letter.output_dir,
+                            file_name=existing_letter.file_name,
+                            file_path=existing_letter.file_path,
+                            keywords_injected=_doc_orm_to_domain(existing_letter).keywords_injected,
+                            adapted_payload_json=existing_letter.adapted_payload_json,
+                            file_size_bytes=existing_letter.file_size_bytes,
+                            plain_text=backfilled_text,
+                        )
+                    except Exception:
+                        pass
                 generated_docs.append(_doc_orm_to_domain(existing_letter))
             else:
                 letter_result, letter_payload = await self._generate_cover_letter_payload(
@@ -175,6 +203,10 @@ class GenerateDocumentsUseCase:
                     job_title=job.title,
                     output_path=letter_file,
                 )
+                letter_plain_text = format_cover_letter_plain_text(
+                    letter_payload,
+                    cv.personal_info.full_name,
+                )
                 doc_orm = await self._job_repo.upsert_document(
                     job_offer_id=job.id,
                     doc_type="cover_letter",
@@ -188,6 +220,7 @@ class GenerateDocumentsUseCase:
                     keywords_injected=rendered_letter.keywords_injected,
                     adapted_payload_json=letter_payload.model_dump_json(),
                     file_size_bytes=rendered_letter.file_size_bytes,
+                    plain_text=letter_plain_text,
                 )
                 generated_docs.append(_doc_orm_to_domain(doc_orm))
 
@@ -249,6 +282,14 @@ class GenerateDocumentsUseCase:
 
         sanitized_payload = guard.sanitize_cv_payload(result.data)
         sanitized_payload.language = lang
+        sanitized_payload = CVCompletenessGuard.enforce(
+            sanitized_payload,
+            cv,
+            job_description=f"{job_title}\n{job_description}",
+            veracity_guard=guard,
+        )
+        sanitized_payload = guard.sanitize_cv_payload(sanitized_payload)
+        sanitized_payload.language = lang
         return result, sanitized_payload
 
     async def _generate_cover_letter_payload(
@@ -300,6 +341,9 @@ class GenerateDocumentsUseCase:
                 temperature=0.1,
             )
 
-        payload = result.data.model_copy(deep=True)
+        payload = guard.sanitize_cover_letter_payload(
+            result.data,
+            full_name=cv.personal_info.full_name,
+        )
         payload.language = lang
         return result, payload

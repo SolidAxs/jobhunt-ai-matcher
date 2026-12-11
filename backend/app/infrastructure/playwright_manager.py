@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from playwright.async_api import Browser, Page, Playwright, async_playwright
+from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
 from app.core.exceptions import PDFGenerationError, URLFetchBlockedError
-from app.core.paths import DEBUG_DIR, PROJECT_ROOT
+from app.core.paths import BROWSER_PROFILES_DIR, DEBUG_DIR, PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,8 @@ class PlaywrightManager:
         selector_timeout_ms: int = 10000,
         jitter_range: tuple[float, float] = (1.5, 4.0),
         debug_dir: Path = DEBUG_DIR,
+        browser_profiles_dir: Path = BROWSER_PROFILES_DIR,
+        prefer_real_chrome: bool = True,
     ) -> None:
         self._playwright: Playwright | None = None
         self._pdf_browser: Browser | None = None
@@ -92,6 +94,8 @@ class PlaywrightManager:
         self._selector_timeout_ms = selector_timeout_ms
         self._jitter_range = jitter_range
         self._debug_dir = debug_dir
+        self._browser_profiles_dir = browser_profiles_dir
+        self._prefer_real_chrome = prefer_real_chrome
 
     @property
     def is_started(self) -> bool:
@@ -108,6 +112,14 @@ class PlaywrightManager:
     @property
     def debug_dir(self) -> Path:
         return self._debug_dir
+
+    @property
+    def browser_profiles_dir(self) -> Path:
+        return self._browser_profiles_dir
+
+    @property
+    def jitter_enabled(self) -> bool:
+        return self._jitter_range[1] > 0
 
     def _get_portal_semaphore(self, portal: str) -> asyncio.Semaphore:
         sem = self._portal_semaphores.get(portal)
@@ -198,29 +210,98 @@ class PlaywrightManager:
             },
         }
 
+    async def _launch_persistent_portal_context(
+        self,
+        portal: str,
+        *,
+        headless: bool = True,
+    ) -> BrowserContext:
+        """Lanza contexto persistente en storage/browser_profiles/{portal} (Chrome real -> fallback Chromium)."""
+        await self.start()
+        assert self._playwright is not None
+
+        safe_portal = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in portal.lower())
+        profile_dir = self._browser_profiles_dir / safe_portal
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
+        base_kwargs = self.build_anti_detection_context_kwargs()
+        fallback_ua = base_kwargs.pop("user_agent")
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        ignore_args = ["--enable-automation"]
+
+        context: BrowserContext | None = None
+        if self._prefer_real_chrome:
+            try:
+                # No sobrescribir user_agent con channel="chrome" para preservar UA + Sec-CH-UA nativos
+                context = await self._playwright.chromium.launch_persistent_context(
+                    user_data_dir=str(profile_dir),
+                    channel="chrome",
+                    headless=headless,
+                    ignore_default_args=ignore_args,
+                    args=launch_args,
+                    **base_kwargs,
+                )
+                logger.info(
+                    "[%s] Contexto persistente abierto con Chrome real (%s).",
+                    portal,
+                    profile_dir,
+                )
+            except Exception as exc:
+                logger.info(
+                    "[%s] Chrome real no disponible (%s); usando Chromium de Playwright con perfil persistente.",
+                    portal,
+                    exc,
+                )
+
+        if context is None:
+            context = await self._playwright.chromium.launch_persistent_context(
+                user_data_dir=str(profile_dir),
+                headless=headless,
+                ignore_default_args=ignore_args,
+                args=launch_args,
+                user_agent=fallback_ua,
+                **base_kwargs,
+            )
+
+        await context.add_init_script(_STEALTH_INIT_SCRIPT)
+        return context
+
     @asynccontextmanager
     async def scraper_page(
         self,
         portal: str,
         *,
         headless: bool = True,
+        persistent_profile: bool | None = None,
     ) -> AsyncIterator[Page]:
         """Abre contexto y página aislados para un portal aplicando semáforos y anti-detección."""
+        use_persistent = (portal.lower() == "indeed") if persistent_profile is None else persistent_profile
         portal_sem = self._get_portal_semaphore(portal)
         async with self._global_scraper_semaphore:
             async with portal_sem:
-                browser = await self._ensure_scraper_browser(headless=headless)
-                context = None
-                page = None
+                context: BrowserContext | None = None
+                page: Page | None = None
                 try:
-                    context = await browser.new_context(**self.build_anti_detection_context_kwargs())
-                    await context.add_init_script(_STEALTH_INIT_SCRIPT)
-                    page = await context.new_page()
+                    if use_persistent:
+                        context = await self._launch_persistent_portal_context(
+                            portal,
+                            headless=headless,
+                        )
+                        page = context.pages[0] if context.pages else await context.new_page()
+                    else:
+                        browser = await self._ensure_scraper_browser(headless=headless)
+                        context = await browser.new_context(**self.build_anti_detection_context_kwargs())
+                        await context.add_init_script(_STEALTH_INIT_SCRIPT)
+                        page = await context.new_page()
                     page.set_default_navigation_timeout(self._nav_timeout_ms)
                     page.set_default_timeout(self._selector_timeout_ms)
                     yield page
                 finally:
-                    if page is not None:
+                    if not use_persistent and page is not None:
                         try:
                             await page.close()
                         except Exception:

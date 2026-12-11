@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -55,6 +55,13 @@ class DatabaseManager:
 
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            # Migración segura e idempotente para bases SQLite existentes sin columna plain_text
+            res = await conn.execute(text("PRAGMA table_info(generated_documents)"))
+            existing_columns = {row[1] for row in res.fetchall()}
+            if "plain_text" not in existing_columns:
+                await conn.execute(
+                    text("ALTER TABLE generated_documents ADD COLUMN plain_text TEXT")
+                )
 
     async def close(self) -> None:
         await self.engine.dispose()

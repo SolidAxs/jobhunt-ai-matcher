@@ -139,6 +139,7 @@ class GeneratedDocumentORM(Base):
     file_path: Mapped[str] = mapped_column(Text, nullable=False)
     keywords_injected_json: Mapped[str] = mapped_column(Text, nullable=False)
     adapted_payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    plain_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 

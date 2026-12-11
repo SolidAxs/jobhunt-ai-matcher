@@ -1,7 +1,8 @@
-"""LLMRouter: registro multi-proveedor, selección dinámica por request y fallback ante HTTP 429."""
+"""LLMRouter: registro multi-proveedor, selección dinámica, reintento breve y fallback ante errores transitorios."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TypeVar
 
@@ -9,14 +10,15 @@ from pydantic import BaseModel
 
 from app.core.config import LLMProviderType, Settings, VALID_PROVIDERS
 from app.core.exceptions import (
-    LLMGenerationError,
     LLMProviderNotConfiguredError,
     LLMRateLimitError,
+    LLMTransientError,
 )
 from app.domain.models.search import LLMProvidersResponse, LLMProviderStatus
 from app.domain.ports.llm_provider import BaseLLMProvider, LLMResult
 from app.infrastructure.llm.gemini_provider import GeminiProvider
 from app.infrastructure.llm.openai_compatible_provider import OpenAICompatibleProvider
+from app.infrastructure.llm.transient import classify_transient_llm_error
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -33,8 +35,14 @@ _PROVIDER_LABELS: dict[LLMProviderType, str] = {
 class LLMRouter:
     """Gestiona los 5 proveedores LLM, oculta API keys y aplica fallback automático ante HTTP 429."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transient_retry_delay_s: float = 1.75,
+    ) -> None:
         self._settings = settings
+        self._transient_retry_delay_s = max(0.0, transient_retry_delay_s)
         self._overrides: dict[LLMProviderType, BaseLLMProvider] = {}
         self._adapters: dict[LLMProviderType, BaseLLMProvider] = {
             "gemini": GeminiProvider(
@@ -145,12 +153,14 @@ class LLMRouter:
         temperature: float = 0.2,
     ) -> LLMResult[T]:
         chain = self._build_execution_chain(provider_override)
-        rate_limit_errors: list[str] = []
+        recoverable_errors: list[tuple[str, str]] = []
 
         for idx, provider_name in enumerate(chain):
             adapter = self.get_provider(provider_name)
             # Solo aplicar model_override al proveedor principal; los fallbacks usan su modelo por defecto
             selected_model = model_override if idx == 0 else None
+            next_provider = chain[idx + 1] if idx + 1 < len(chain) else None
+
             try:
                 return await adapter.generate_structured(
                     system_prompt=system_prompt,
@@ -159,16 +169,59 @@ class LLMRouter:
                     model=selected_model,
                     temperature=temperature,
                 )
-            except LLMRateLimitError as exc:
-                logger.warning(
-                    "Rate limit / HTTP 429 en proveedor '%s': %s. Intentando fallback...",
-                    provider_name,
-                    exc,
-                )
-                rate_limit_errors.append(f"{provider_name}: {exc}")
+            except Exception as exc:
+                classified = classify_transient_llm_error(exc)
+                if classified is None:
+                    raise
+
+                kind, reason_code, retryable = classified
+                final_exc: Exception = exc
+
+                # 1 reintento breve (1.5s-2s) sobre el mismo proveedor si es 503/timeout
+                if retryable:
+                    retry_msg = (
+                        f"[LLM Retry] {provider_name} ({reason_code}) -> "
+                        f"reintentando mismo proveedor en {self._transient_retry_delay_s:.2f}s"
+                    )
+                    logger.warning("%s | detalle: %s", retry_msg, exc)
+                    if self._transient_retry_delay_s > 0:
+                        await asyncio.sleep(self._transient_retry_delay_s)
+                    try:
+                        return await adapter.generate_structured(
+                            system_prompt=system_prompt,
+                            user_prompt=user_prompt,
+                            response_model=response_model,
+                            model=selected_model,
+                            temperature=temperature,
+                        )
+                    except Exception as retry_exc:
+                        retry_classified = classify_transient_llm_error(retry_exc)
+                        if retry_classified is None:
+                            raise
+                        kind, reason_code, _ = retry_classified
+                        final_exc = retry_exc
+
+                if next_provider is not None:
+                    fb_msg = f"[LLM Fallback] {provider_name} ({reason_code}) -> fallback a {next_provider}"
+                    logger.warning("%s | detalle: %s", fb_msg, final_exc)
+                    print(fb_msg, flush=True)
+                else:
+                    end_msg = (
+                        f"[LLM Fallback] {provider_name} ({reason_code}) sin más proveedores en LLM_FALLBACK_ORDER"
+                    )
+                    logger.warning("%s | detalle: %s", end_msg, final_exc)
+                    print(end_msg, flush=True)
+
+                recoverable_errors.append((kind, f"{provider_name} ({reason_code}): {final_exc}"))
                 continue
 
-        raise LLMRateLimitError(
-            "Todos los proveedores LLM configurados agotaron cuota (HTTP 429): "
-            + " | ".join(rate_limit_errors)
+        summary = " | ".join(msg for _kind, msg in recoverable_errors)
+        if recoverable_errors and all(kind == "rate_limit" for kind, _msg in recoverable_errors):
+            raise LLMRateLimitError(
+                f"Todos los proveedores LLM configurados agotaron cuota (HTTP 429): {summary}"
+            )
+        raise LLMTransientError(
+            f"Todos los proveedores LLM configurados fallaron por errores transitorios: {summary}",
+            reason_code="ALL_PROVIDERS_FAILED",
+            retryable_same_provider=False,
         )

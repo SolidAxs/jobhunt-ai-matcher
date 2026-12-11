@@ -410,6 +410,7 @@ class BasePlaywrightScraper(BaseJobScraper):
         *,
         target_url: str,
         status_code: int,
+        headless: bool = True,
     ) -> None:
         html = await page.content()
         body_text = (await page.evaluate("() => document.body ? document.body.innerText : ''") or "").strip()
@@ -430,7 +431,13 @@ class BasePlaywrightScraper(BaseJobScraper):
                 html_path=html_path,
             )
 
-    async def _navigate_and_validate(self, page: Page, url: str) -> None:
+    async def _navigate_and_validate(
+        self,
+        page: Page,
+        url: str,
+        *,
+        headless: bool = True,
+    ) -> None:
         try:
             response = await page.goto(
                 url,
@@ -466,7 +473,12 @@ class BasePlaywrightScraper(BaseJobScraper):
 
         status_code = response.status if response is not None else 0
         await self._pw.human_jitter()
-        await self._check_page_block(page, target_url=url, status_code=status_code)
+        await self._check_page_block(
+            page,
+            target_url=url,
+            status_code=status_code,
+            headless=headless,
+        )
 
     async def _wait_for_any_selector(self, page: Page, selectors: tuple[str, ...]) -> bool:
         if not selectors:
@@ -743,6 +755,6 @@ class BasePlaywrightScraper(BaseJobScraper):
     async def fetch_job_detail(self, url: str, *, headless: bool = True) -> ScrapedJob:
         """Extrae el detalle completo de una vacante directamente desde su URL."""
         async with self._pw.scraper_page(self.portal_name, headless=headless) as page:
-            await self._navigate_and_validate(page, url)
+            await self._navigate_and_validate(page, url, headless=headless)
             await self._wait_for_any_selector(page, self.detail_description_selectors)
             return await self.extract_detail_from_page(page, url=url)

@@ -23,13 +23,19 @@
       <h2 class="section-title">{{ labels.experience }}</h2>
       {% for exp in payload.experiences %}
       <article class="experience-item">
-        <div class="entry-header">
-          <span class="entry-title"><strong>{{ exp.role }}</strong> — {{ exp.company }}</span>
-          <span class="entry-meta">{{ exp.period }} | {{ exp.location }}</span>
+        <div class="entry-header-block">
+          <div class="entry-row-primary">
+            <span class="entry-role"><strong>{{ exp.role }}</strong></span>
+            <span class="entry-period">{{ exp.period }}</span>
+          </div>
+          <div class="entry-row-secondary">
+            <span class="entry-company">{{ exp.company }}</span>
+            <span class="entry-location">{{ exp.location }}</span>
+          </div>
         </div>
         <ul class="bullet-list">
           {% for bullet in exp.highlights_html %}
-          <li>{{ bullet | safe }}</li>
+          <li>{{ bullet }}</li>
           {% endfor %}
         </ul>
       </article>
@@ -47,12 +53,16 @@
     <section class="cv-section">
       <h2 class="section-title">{{ labels.projects }}</h2>
       {% for proj in payload.featured_projects %}
+      {% set clean_url = (proj.url or '') | trim %}
       <article class="project-item">
-        <div class="entry-header">
-          <span class="entry-title">
-            <strong>{{ proj.name }}</strong>{% if proj.url %} — <a href="{{ proj.url }}">{{ proj.url }}</a>{% endif %}
-          </span>
-          <span class="entry-meta">{{ proj.year }}</span>
+        <div class="entry-header-block project-header">
+          <div class="entry-row-primary">
+            <div class="entry-role project-title">
+              <strong>{{ proj.name }}</strong>
+              {% if clean_url %}<div class="project-url-line"><a class="project-url" href="{{ clean_url }}">{{ clean_url }}</a></div>{% endif %}
+            </div>
+            {% if proj.year %}<span class="entry-period">{{ proj.year }}</span>{% endif %}
+          </div>
         </div>
         <p class="project-desc">{{ proj.description }}</p>
       </article>
@@ -64,14 +74,19 @@
       <h2 class="section-title">{{ labels.education }}</h2>
       {% for edu in payload.education %}
       <article class="education-item">
-        <div class="entry-header">
-          <span class="entry-title"><strong>{{ edu.degree }}</strong> — {{ edu.institution }}</span>
-          <span class="entry-meta">{{ edu.status }}</span>
+        <div class="entry-header-block education-header">
+          <div class="entry-row-primary">
+            <div class="entry-role education-main">
+              <strong>{{ edu.degree }}</strong>
+              {% if edu.institution %}<div class="entry-company">{{ edu.institution }}</div>{% endif %}
+            </div>
+            {% if edu.status %}<span class="entry-period">{{ edu.status }}</span>{% endif %}
+          </div>
         </div>
       </article>
       {% endfor %}
-      {% for cert in payload.certifications %}
-      <p class="inline-item"><strong>{{ labels.certification_prefix }}:</strong> {{ cert.name }} — {{ cert.issuer }}</p>
+      {% for cert in formatted_certifications %}
+      <p class="inline-item certification-item"><strong>{{ labels.certification_prefix }}:</strong> {{ cert.text }}{% if cert.url %} — <a href="{{ cert.url }}">{{ labels.verify_credential }}</a>{% endif %}</p>
       {% endfor %}
     </section>
 

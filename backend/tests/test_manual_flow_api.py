@@ -154,6 +154,24 @@ async def test_manual_job_end_to_end_flow_zero_tokens(
                 assert doc["llm_provider"] == "groq"
                 assert doc["llm_model"] == "openai/gpt-oss-120b"
                 assert doc["file_size_bytes"] > 5000
+                if doc["doc_type"] == "cover_letter":
+                    assert doc["plain_text"] is not None
+                    assert len(doc["plain_text"]) > 100
+                    assert "<" not in doc["plain_text"] and ">" not in doc["plain_text"]
+                    assert "Java-Script" not in doc["plain_text"]
+                    assert cv.personal_info.full_name in doc["plain_text"]
+                else:
+                    assert doc["plain_text"] is None
+
+            # Verificar que GET /api/v1/jobs/{job_id} persiste y devuelve plain_text sin regenerar
+            resp_detail = await client.get(f"/api/v1/jobs/{job_id}")
+            assert resp_detail.status_code == 200
+            detail_docs = resp_detail.json()["documents"]
+            cover_letters = [d for d in detail_docs if d["doc_type"] == "cover_letter"]
+            assert len(cover_letters) == 2
+            for cl in cover_letters:
+                assert cl["plain_text"] is not None
+                assert cv.personal_info.full_name in cl["plain_text"]
 
             # 10. Descarga individual PDF
             first_doc_id = bundle["documents"][0]["id"]
@@ -173,3 +191,91 @@ async def test_manual_job_end_to_end_flow_zero_tokens(
             resp_del = await client.delete(f"/api/v1/jobs/{job_id}")
             assert resp_del.status_code == 204
             assert (await client.get(f"/api/v1/jobs/{job_id}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_sqlite_migration_adds_plain_text_column_safely(tmp_path: Path) -> None:
+    """Verifica migración idempotente ALTER TABLE en una SQLite existente sin columna plain_text."""
+    import sqlite3
+    from sqlalchemy import text
+    from app.infrastructure.database.session import DatabaseManager
+
+    legacy_db = tmp_path / "legacy_jobhunt.db"
+    conn = sqlite3.connect(legacy_db)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE job_offers (
+                id VARCHAR(36) PRIMARY KEY,
+                search_run_id VARCHAR(36),
+                portal VARCHAR(32) NOT NULL,
+                source_mode VARCHAR(32) NOT NULL,
+                external_id VARCHAR(128),
+                url TEXT UNIQUE,
+                dedup_hash VARCHAR(64) NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                company TEXT NOT NULL,
+                salary_raw TEXT,
+                location_raw TEXT,
+                description_full TEXT NOT NULL,
+                published_at_raw TEXT,
+                tracking_status VARCHAR(32) NOT NULL,
+                user_notes TEXT,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE generated_documents (
+                id VARCHAR(36) PRIMARY KEY,
+                job_offer_id VARCHAR(36) NOT NULL,
+                doc_type VARCHAR(32) NOT NULL,
+                language VARCHAR(8) NOT NULL,
+                ats_mode VARCHAR(32) NOT NULL,
+                llm_provider VARCHAR(32) NOT NULL,
+                llm_model VARCHAR(128) NOT NULL,
+                output_dir TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                keywords_injected_json TEXT NOT NULL,
+                adapted_payload_json TEXT NOT NULL,
+                file_size_bytes INTEGER NOT NULL,
+                created_at DATETIME NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO generated_documents VALUES (
+                'doc-legacy-1', 'job-1', 'cover_letter', 'es', 'invisible_layer',
+                'gemini', 'gemini-2.5-flash', 'storage/outputs/x', 'Carta_ES.pdf',
+                'storage/outputs/x/Carta_ES.pdf', '[]', '{}', 12345, '2026-12-09 00:00:00'
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    db_manager = DatabaseManager(f"sqlite+aiosqlite:///{legacy_db.as_posix()}")
+    try:
+        await db_manager.init_db()
+        # Ejecutar una segunda vez para confirmar idempotencia
+        await db_manager.init_db()
+
+        async with db_manager.session_factory() as session:
+            cols_res = await session.execute(text("PRAGMA table_info(generated_documents)"))
+            col_names = {row[1] for row in cols_res.fetchall()}
+            assert "plain_text" in col_names
+
+            row_res = await session.execute(
+                text("SELECT id, plain_text FROM generated_documents WHERE id = 'doc-legacy-1'")
+            )
+            row = row_res.fetchone()
+            assert row is not None
+            assert row[0] == "doc-legacy-1"
+            assert row[1] is None
+    finally:
+        await db_manager.close()

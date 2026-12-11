@@ -6,7 +6,7 @@ import json
 import re
 from typing import TypeVar
 
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import LLMProviderType
@@ -14,8 +14,10 @@ from app.core.exceptions import (
     LLMGenerationError,
     LLMProviderNotConfiguredError,
     LLMRateLimitError,
+    LLMTransientError,
 )
 from app.domain.ports.llm_provider import BaseLLMProvider, LLMResult
+from app.infrastructure.llm.transient import classify_transient_llm_error
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -112,16 +114,33 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                 raise LLMRateLimitError(
                     f"{self.provider_name} HTTP 429 / rate-limit ({active_model}): {exc}"
                 ) from exc
+            except APITimeoutError as exc:
+                raise LLMTransientError(
+                    f"{self.provider_name} TIMEOUT ({active_model}): {exc}",
+                    reason_code="TIMEOUT",
+                    retryable_same_provider=True,
+                ) from exc
             except APIStatusError as exc:
-                if exc.status_code == 429:
-                    raise LLMRateLimitError(
-                        f"{self.provider_name} HTTP 429 ({active_model}): {exc}"
+                classified = classify_transient_llm_error(exc)
+                if classified is not None:
+                    kind, reason_code, retryable = classified
+                    if kind == "rate_limit":
+                        raise LLMRateLimitError(
+                            f"{self.provider_name} HTTP 429 ({active_model}): {exc}"
+                        ) from exc
+                    raise LLMTransientError(
+                        f"{self.provider_name} {reason_code} ({active_model}): {exc}",
+                        reason_code=reason_code,
+                        retryable_same_provider=retryable,
                     ) from exc
                 last_error = exc
                 break
             except APIConnectionError as exc:
-                last_error = exc
-                break
+                raise LLMTransientError(
+                    f"{self.provider_name} CONNECTION_ERROR ({active_model}): {exc}",
+                    reason_code="CONNECTION_ERROR",
+                    retryable_same_provider=False,
+                ) from exc
             except (ValidationError, json.JSONDecodeError, ValueError) as exc:
                 last_error = exc
                 if attempt == 0:
@@ -135,6 +154,21 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         }
                     )
                     continue
+                break
+            except Exception as exc:
+                classified = classify_transient_llm_error(exc)
+                if classified is not None:
+                    kind, reason_code, retryable = classified
+                    if kind == "rate_limit":
+                        raise LLMRateLimitError(
+                            f"{self.provider_name} HTTP 429 ({active_model}): {exc}"
+                        ) from exc
+                    raise LLMTransientError(
+                        f"{self.provider_name} {reason_code} ({active_model}): {exc}",
+                        reason_code=reason_code,
+                        retryable_same_provider=retryable,
+                    ) from exc
+                last_error = exc
                 break
 
         raise LLMGenerationError(

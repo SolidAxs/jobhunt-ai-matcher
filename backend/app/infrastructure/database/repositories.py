@@ -190,6 +190,7 @@ def _doc_orm_to_domain(orm: GeneratedDocumentORM) -> GeneratedDocumentInfo:
         file_name=orm.file_name,
         file_path=orm.file_path,
         keywords_injected=json.loads(orm.keywords_injected_json),
+        plain_text=orm.plain_text,
         file_size_bytes=orm.file_size_bytes,
         created_at=orm.created_at,
     )
@@ -442,6 +443,7 @@ class JobRepository:
         keywords_injected: list[str],
         adapted_payload_json: str,
         file_size_bytes: int,
+        plain_text: str | None = None,
     ) -> GeneratedDocumentORM:
         stmt = select(GeneratedDocumentORM).where(
             GeneratedDocumentORM.job_offer_id == job_offer_id,
@@ -460,6 +462,7 @@ class JobRepository:
             existing.file_path = file_path
             existing.keywords_injected_json = json.dumps(keywords_injected, ensure_ascii=False)
             existing.adapted_payload_json = adapted_payload_json
+            existing.plain_text = plain_text
             existing.file_size_bytes = file_size_bytes
             existing.created_at = now
             await self.session.commit()
@@ -478,6 +481,7 @@ class JobRepository:
             file_path=file_path,
             keywords_injected_json=json.dumps(keywords_injected, ensure_ascii=False),
             adapted_payload_json=adapted_payload_json,
+            plain_text=plain_text,
             file_size_bytes=file_size_bytes,
             created_at=now,
         )

@@ -377,6 +377,8 @@ async def test_scraper_lane_isolation_stealth_and_block_evidence_capture(
         selector_timeout_ms=2000,
         jitter_range=(0.0, 0.0),
         debug_dir=debug_dir,
+        browser_profiles_dir=tmp_path / "profiles_lane",
+        prefer_real_chrome=False,
     )
     await pw.start()
     try:
@@ -718,6 +720,8 @@ async def test_search_runs_api_partial_error_saves_debug_artifact(
         selector_timeout_ms=2000,
         jitter_range=(0.0, 0.0),
         debug_dir=debug_dir,
+        browser_profiles_dir=tmp_path / "profiles_partial",
+        prefer_real_chrome=False,
     )
     await pw.start()
 
@@ -1018,6 +1022,8 @@ async def test_talenteca_jid_canonical_url_and_indeed_split_pane(
         selector_timeout_ms=2500,
         jitter_range=(0.0, 0.0),
         debug_dir=tmp_path / "debug_split",
+        browser_profiles_dir=tmp_path / "profiles_split",
+        prefer_real_chrome=False,
     )
     await pw.start()
     try:
@@ -1194,5 +1200,191 @@ async def test_talenteca_jid_canonical_url_and_indeed_split_pane(
         assert indeed_jobs[1].salary_raw is None
         assert indeed_jobs[1].url == "https://mx.indeed.com/viewjob?jk=jk222bbb"
         assert "PostgreSQL and AWS SQS" in indeed_jobs[1].description_full
+    finally:
+        await pw.stop()
+
+
+# ---------------------------------------------------------------------------
+# 9. Vista previa segura de capturas en GET /api/v1/debug/artifacts/{id}/screenshot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_debug_artifact_screenshot_endpoint_security_and_404(
+    temp_settings: Settings,
+    tmp_path: Path,
+    playwright_manager: PlaywrightManager,
+) -> None:
+    from app.infrastructure.database.search_repository import DebugArtifactRepository
+
+    debug_dir = tmp_path / "debug_safe"
+    debug_dir.mkdir(parents=True, exist_ok=True)
+
+    # PNG mínimo válido dentro de debug_dir
+    valid_png = debug_dir / "indeed_20261210.png"
+    png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    valid_png.write_bytes(png_bytes)
+
+    # Archivo fuera de debug_dir (simula path traversal)
+    outside_png = tmp_path / "outside_secret.png"
+    outside_png.write_bytes(png_bytes)
+
+    app = create_app(
+        settings=temp_settings,
+        outputs_root=tmp_path / "outputs",
+        debug_dir=debug_dir,
+        playwright_manager=playwright_manager,
+        start_playwright_on_startup=False,
+    )
+
+    async with app.router.lifespan_context(app):
+        async with app.state.db_manager.session_factory() as session:
+            repo = DebugArtifactRepository(session)
+            art_ok = await repo.create_artifact(
+                search_run_id=None,
+                portal="indeed",
+                target_url="https://mx.indeed.com/jobs?q=net",
+                error_type="cloudflare",
+                error_message="Bloqueo Cloudflare",
+                screenshot_path=str(valid_png),
+            )
+            art_outside = await repo.create_artifact(
+                search_run_id=None,
+                portal="occ",
+                target_url="https://www.occ.com.mx/empleos",
+                error_type="timeout",
+                error_message="Ruta fuera de debug_dir",
+                screenshot_path=str(outside_png),
+            )
+            art_missing = await repo.create_artifact(
+                search_run_id=None,
+                portal="talenteca",
+                target_url="https://www.talenteca.com/empleos",
+                error_type="selector_changed",
+                error_message="Archivo borrado",
+                screenshot_path=str(debug_dir / "does_not_exist.png"),
+            )
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            # 1. Captura válida dentro de debug_dir -> 200 image/png
+            resp_ok = await client.get(f"/api/v1/debug/artifacts/{art_ok.id}/screenshot")
+            assert resp_ok.status_code == 200
+            assert resp_ok.headers["content-type"] == "image/png"
+            assert resp_ok.content == png_bytes
+
+            # 2. Ruta fuera de debug_dir -> 404
+            resp_outside = await client.get(f"/api/v1/debug/artifacts/{art_outside.id}/screenshot")
+            assert resp_outside.status_code == 404
+
+            # 3. Archivo inexistente en disco -> 404
+            resp_missing = await client.get(f"/api/v1/debug/artifacts/{art_missing.id}/screenshot")
+            assert resp_missing.status_code == 404
+
+            # 4. ID inexistente -> 404
+            resp_unknown = await client.get("/api/v1/debug/artifacts/nonexistent-id/screenshot")
+            assert resp_unknown.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# 10. Perfil persistente y espera cooperativa Cloudflare en Indeed
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_indeed_persistent_profile_and_cloudflare_cooperative_wait(
+    tmp_path: Path,
+) -> None:
+    debug_dir = tmp_path / "debug_cf_wait"
+    profiles_dir = tmp_path / "browser_profiles"
+    pw = PlaywrightManager(
+        nav_timeout_ms=10000,
+        selector_timeout_ms=2000,
+        jitter_range=(0.0, 0.0),
+        debug_dir=debug_dir,
+        browser_profiles_dir=profiles_dir,
+        prefer_real_chrome=False,
+    )
+    await pw.start()
+    try:
+        # 1. Página que simula cf-turnstile -> pantalla en blanco intermedia (150ms) -> contenido real (350ms)
+        #    Verifica que NO salga prematuramente cuando desaparece cf-turnstile hasta que aparezca #jobDescriptionText
+        cf_auto_resolve_html = """
+        <!doctype html>
+        <html lang="es">
+        <head><title>Just a moment...</title></head>
+        <body>
+          <div id="gate" class="cf-turnstile">Please verify you are human</div>
+          <script>
+            setTimeout(() => {
+              document.title = 'Cargando...';
+              document.body.innerHTML = '<div></div>';
+            }, 150);
+            setTimeout(() => {
+              document.title = 'Vacante Indeed';
+              document.body.innerHTML = `
+                <h1 class="jobsearch-JobInfoHeader-title">Senior .NET Engineer</h1>
+                <div data-testid="inlineHeader-companyName">Tech Remoto MX</div>
+                <div id="jobDescriptionText">
+                  Buscamos Senior .NET Engineer con C#, ASP.NET Core y PostgreSQL. 100% remoto.
+                </div>
+              `;
+            }, 350);
+          </script>
+        </body>
+        </html>
+        """
+        resolve_file = tmp_path / "indeed_cf_resolve.html"
+        resolve_file.write_text(cf_auto_resolve_html, encoding="utf-8")
+
+        indeed_coop = IndeedScraper(
+            pw,
+            cf_wait_timeout_s=4.0,
+            cf_poll_interval_s=0.1,
+            cf_stabilize_delay_s=0.1,
+        )
+        # Usar headless=True para no abrir ventana en CI, probando _navigate_and_validate(..., headless=False)
+        async with pw.scraper_page("indeed", headless=True, persistent_profile=True) as page:
+            await indeed_coop._navigate_and_validate(page, resolve_file.as_uri(), headless=False)
+            job = await indeed_coop.extract_detail_from_page(page, url=resolve_file.as_uri())
+
+        assert (profiles_dir / "indeed").is_dir()
+        assert indeed_coop._cf_encountered_in_run is True
+        assert job.title == "Senior .NET Engineer"
+        assert job.company == "Tech Remoto MX"
+        assert "ASP.NET Core" in job.description_full
+
+        # 2. Página Cloudflare que NO se resuelve dentro del timeout -> guarda evidencia y aborta keywords restantes
+        cf_stuck_file = tmp_path / "indeed_cf_stuck.html"
+        cf_stuck_file.write_text(CLOUDFLARE_BLOCK_HTML, encoding="utf-8")
+
+        visited_keywords: list[str] = []
+
+        class LocalMultiKeywordBlockedIndeed(IndeedScraper):
+            def build_search_url(self, keyword: str, request: SearchRunRequest) -> str:
+                visited_keywords.append(keyword)
+                return cf_stuck_file.as_uri()
+
+        indeed_multi = LocalMultiKeywordBlockedIndeed(
+            pw,
+            cf_wait_timeout_s=0.3,
+            cf_poll_interval_s=0.1,
+            cf_stabilize_delay_s=0.05,
+        )
+        req_multi_kw = SearchRunRequest(
+            keywords=[".NET", "Python", "Backend"],
+            portals=["indeed"],
+            modalities=["remoto"],
+            headless=True,
+        )
+        with pytest.raises(ScraperError) as exc_info:
+            await indeed_multi.search(req_multi_kw)
+
+        err = exc_info.value
+        assert err.error_type == "cloudflare"
+        assert err.screenshot_path is not None and Path(err.screenshot_path).exists()
+        assert err.html_path is not None and Path(err.html_path).exists()
+        # Abortó inmediatamente en la primera keyword sin saltar a 'Python' ni 'Backend'
+        assert visited_keywords == [".NET"]
     finally:
         await pw.stop()
