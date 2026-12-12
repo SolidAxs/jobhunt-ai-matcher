@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -13,10 +14,12 @@ from typing import Any
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from app.core.exceptions import PDFGenerationError, URLFetchBlockedError
+from app.core.exceptions import PDFGenerationError, ScraperError, URLFetchBlockedError
 from app.core.paths import BROWSER_PROFILES_DIR, DEBUG_DIR, PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
+
+_WINDOWS_UNSUPPORTED_FLAGS = frozenset({"--no-sandbox", "--disable-setuid-sandbox"})
 
 _CLOUDFLARE_SIGNATURES = (
     "just a moment",
@@ -26,6 +29,9 @@ _CLOUDFLARE_SIGNATURES = (
     "cloudflare ray id",
     "cf-browser-verification",
     "__cf_chl_",
+    "verificación adicional requerida",
+    "id de ray",
+    "resolución de problemas de errores de cloudflare",
 )
 
 _CAPTCHA_SIGNATURES = (
@@ -81,6 +87,7 @@ class PlaywrightManager:
         debug_dir: Path = DEBUG_DIR,
         browser_profiles_dir: Path = BROWSER_PROFILES_DIR,
         prefer_real_chrome: bool = True,
+        indeed_cdp_url: str = "",
     ) -> None:
         self._playwright: Playwright | None = None
         self._pdf_browser: Browser | None = None
@@ -96,6 +103,7 @@ class PlaywrightManager:
         self._debug_dir = debug_dir
         self._browser_profiles_dir = browser_profiles_dir
         self._prefer_real_chrome = prefer_real_chrome
+        self._indeed_cdp_url = (indeed_cdp_url or "").strip().rstrip("/")
 
     @property
     def is_started(self) -> bool:
@@ -120,6 +128,31 @@ class PlaywrightManager:
     @property
     def jitter_enabled(self) -> bool:
         return self._jitter_range[1] > 0
+
+    @property
+    def indeed_cdp_url(self) -> str:
+        return self._indeed_cdp_url
+
+    @staticmethod
+    def build_chromium_launch_args(
+        extra_args: list[str] | tuple[str, ...] | None = None,
+        *,
+        platform: str | None = None,
+    ) -> list[str]:
+        """Construye args de lanzamiento de Chromium removiendo flags problemáticos en Windows."""
+        active_platform = sys.platform if platform is None else platform
+        args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        if extra_args:
+            for flag in extra_args:
+                if flag not in args:
+                    args.append(flag)
+        if active_platform == "win32":
+            return [flag for flag in args if flag not in _WINDOWS_UNSUPPORTED_FLAGS]
+        return args
 
     def _get_portal_semaphore(self, portal: str) -> asyncio.Semaphore:
         sem = self._portal_semaphores.get(portal)
@@ -172,11 +205,7 @@ class PlaywrightManager:
                 assert self._playwright is not None
                 browser = await self._playwright.chromium.launch(
                     headless=headless,
-                    args=[
-                        "--disable-blink-features=AutomationControlled",
-                        "--no-first-run",
-                        "--no-default-browser-check",
-                    ],
+                    args=self.build_chromium_launch_args(),
                 )
                 self._scraper_browsers[headless] = browser
             return browser
@@ -226,11 +255,7 @@ class PlaywrightManager:
 
         base_kwargs = self.build_anti_detection_context_kwargs()
         fallback_ua = base_kwargs.pop("user_agent")
-        launch_args = [
-            "--disable-blink-features=AutomationControlled",
-            "--no-first-run",
-            "--no-default-browser-check",
-        ]
+        launch_args = self.build_chromium_launch_args()
         ignore_args = ["--enable-automation"]
 
         context: BrowserContext | None = None
@@ -270,6 +295,33 @@ class PlaywrightManager:
         await context.add_init_script(_STEALTH_INIT_SCRIPT)
         return context
 
+    async def _connect_indeed_cdp(self, cdp_url: str) -> Browser:
+        """Conecta a una instancia de Chrome existente vía CDP sin lanzar un navegador nuevo."""
+        await self.start()
+        assert self._playwright is not None
+        try:
+            browser = await self._playwright.chromium.connect_over_cdp(
+                cdp_url,
+                timeout=5000,
+            )
+            logger.info("[indeed] Conectado a Chrome en modo CDP en %s.", cdp_url)
+            return browser
+        except Exception:
+            clean_msg = (
+                f"No se detectó Chrome en modo CDP en {cdp_url}. "
+                "Abre Chrome con el comando de PowerShell mostrado en pantalla, "
+                "valida Indeed una vez y vuelve a intentar."
+            )
+            logger.warning("[indeed] %s", clean_msg)
+            raise ScraperError(
+                clean_msg,
+                portal="indeed",
+                target_url=cdp_url,
+                error_type="http_error",
+                screenshot_path=None,
+                html_path=None,
+            ) from None
+
     @asynccontextmanager
     async def scraper_page(
         self,
@@ -279,14 +331,34 @@ class PlaywrightManager:
         persistent_profile: bool | None = None,
     ) -> AsyncIterator[Page]:
         """Abre contexto y página aislados para un portal aplicando semáforos y anti-detección."""
-        use_persistent = (portal.lower() == "indeed") if persistent_profile is None else persistent_profile
+        is_indeed = portal.lower() == "indeed"
+        use_cdp = is_indeed and bool(self._indeed_cdp_url)
+        use_persistent = (
+            False
+            if use_cdp
+            else (is_indeed if persistent_profile is None else persistent_profile)
+        )
         portal_sem = self._get_portal_semaphore(portal)
         async with self._global_scraper_semaphore:
             async with portal_sem:
+                cdp_browser: Browser | None = None
                 context: BrowserContext | None = None
                 page: Page | None = None
                 try:
-                    if use_persistent:
+                    if use_cdp:
+                        cdp_browser = await self._connect_indeed_cdp(self._indeed_cdp_url)
+                        if not cdp_browser.contexts:
+                            raise ScraperError(
+                                f"No se detectó un contexto activo en Chrome CDP ({self._indeed_cdp_url}). "
+                                "Abre Chrome con el comando de PowerShell mostrado en pantalla, "
+                                "valida Indeed una vez y vuelve a intentar.",
+                                portal="indeed",
+                                target_url=self._indeed_cdp_url,
+                                error_type="http_error",
+                            )
+                        context = cdp_browser.contexts[0]
+                        page = await context.new_page()
+                    elif use_persistent:
                         context = await self._launch_persistent_portal_context(
                             portal,
                             headless=headless,
@@ -301,16 +373,30 @@ class PlaywrightManager:
                     page.set_default_timeout(self._selector_timeout_ms)
                     yield page
                 finally:
-                    if not use_persistent and page is not None:
-                        try:
-                            await page.close()
-                        except Exception:
-                            pass
-                    if context is not None:
-                        try:
-                            await context.close()
-                        except Exception:
-                            pass
+                    if use_cdp:
+                        # CRÍTICO: cerrar únicamente la pestaña creada y desconectar CDP
+                        # SIN llamar context.close() ni cerrar la ventana de Chrome del usuario.
+                        if page is not None:
+                            try:
+                                await page.close()
+                            except Exception:
+                                pass
+                        if cdp_browser is not None:
+                            try:
+                                await cdp_browser.close()
+                            except Exception:
+                                pass
+                    else:
+                        if not use_persistent and page is not None:
+                            try:
+                                await page.close()
+                            except Exception:
+                                pass
+                        if context is not None:
+                            try:
+                                await context.close()
+                            except Exception:
+                                pass
 
     @staticmethod
     def classify_block(status_code: int, html: str, body_text: str = "") -> tuple[str, str] | None:

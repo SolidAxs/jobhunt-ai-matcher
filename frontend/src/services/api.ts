@@ -5,6 +5,7 @@ import type {
   GenerateDocumentsRequest,
   GenerationBundleResponse,
   HealthResponse,
+  IndeedCDPStatusResponse,
   JobListFilters,
   JobListResponse,
   JobMatchDetail,
@@ -236,6 +237,10 @@ export const apiClient = {
 
   getSearchRunDetail(runId: string): Promise<SearchRunDetail> {
     return requestJson<SearchRunDetail>(`/api/v1/search/runs/${encodeURIComponent(runId)}`);
+  },
+
+  getIndeedCDPStatus(): Promise<IndeedCDPStatusResponse> {
+    return requestJson<IndeedCDPStatusResponse>("/api/v1/search/indeed-cdp/status");
   },
 
   // Debug Artifacts

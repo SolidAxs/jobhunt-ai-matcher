@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.dependencies import get_run_job_search_uc, get_search_run_repo
+from app.api.dependencies import get_app_settings, get_run_job_search_uc, get_search_run_repo
 from app.application.use_cases.run_job_search import RunJobSearchUseCase
+from app.core.config import Settings
 from app.core.exceptions import NotFoundError
 from app.domain.models.search import (
+    IndeedCDPStatusResponse,
     SearchRunAcceptedResponse,
     SearchRunDetail,
     SearchRunListResponse,
@@ -69,3 +72,40 @@ async def get_search_run_detail(
     if row is None:
         raise NotFoundError(f"Corrida de búsqueda '{run_id}' no encontrada.")
     return search_run_orm_to_detail(row)
+
+
+@router.get("/indeed-cdp/status", response_model=IndeedCDPStatusResponse)
+async def get_indeed_cdp_status(
+    settings: Settings = Depends(get_app_settings),
+) -> IndeedCDPStatusResponse:
+    cdp_url = settings.INDEED_CDP_URL.strip().rstrip("/")
+    if not cdp_url:
+        return IndeedCDPStatusResponse(
+            configured=False,
+            connected=False,
+            cdp_url=None,
+            browser=None,
+        )
+
+    version_url = f"{cdp_url}/json/version"
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            response = await client.get(version_url)
+        if response.status_code == 200:
+            payload = response.json()
+            browser = payload.get("Browser") if isinstance(payload, dict) else None
+            return IndeedCDPStatusResponse(
+                configured=True,
+                connected=True,
+                cdp_url=cdp_url,
+                browser=str(browser) if browser else None,
+            )
+    except Exception:
+        pass
+
+    return IndeedCDPStatusResponse(
+        configured=True,
+        connected=False,
+        cdp_url=cdp_url,
+        browser=None,
+    )

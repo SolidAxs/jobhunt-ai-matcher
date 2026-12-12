@@ -87,3 +87,10 @@ class SearchRunListResponse(BaseModel):
 class DebugArtifactListResponse(BaseModel):
     items: list[DebugArtifactInfo]
     total: int
+
+
+class IndeedCDPStatusResponse(BaseModel):
+    configured: bool
+    connected: bool
+    cdp_url: str | None = None
+    browser: str | None = None

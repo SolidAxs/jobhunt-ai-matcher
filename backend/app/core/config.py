@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.paths import BACKEND_DIR, DB_PATH
@@ -63,11 +63,26 @@ class Settings(BaseSettings):
     playwright_scraper_headless: bool = Field(default=True)
     scraper_nav_timeout_ms: int = Field(default=25000)
     scraper_max_results_per_portal: int = Field(default=15)
+    indeed_cdp_url: str = Field(
+        default="",
+        validation_alias=AliasChoices("INDEED_CDP_URL", "indeed_cdp_url"),
+    )
+
+    @field_validator("indeed_cdp_url", mode="before")
+    @classmethod
+    def _normalize_indeed_cdp_url(cls, value: str | None) -> str:
+        if value is None:
+            return ""
+        return str(value).strip().rstrip("/")
 
     @field_validator("default_llm_provider", mode="before")
     @classmethod
     def _normalize_provider(cls, value: str) -> str:
         return str(value).strip().lower()
+
+    @property
+    def INDEED_CDP_URL(self) -> str:
+        return self.indeed_cdp_url
 
     @property
     def cors_origin_list(self) -> list[str]:

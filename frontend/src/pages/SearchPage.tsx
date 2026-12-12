@@ -1,17 +1,21 @@
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Eye,
   EyeOff,
+  Info,
   Loader2,
   Play,
   Plus,
   RefreshCw,
+  Terminal,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ErrorTypeBadge,
   getPortalLabel,
@@ -21,6 +25,7 @@ import {
 import { LLMSelector } from "../components/LLMSelector";
 import { ApiError, apiClient } from "../services/api";
 import type {
+  IndeedCDPStatusResponse,
   LLMProvidersResponse,
   LLMSelection,
   ModalityType,
@@ -38,6 +43,9 @@ interface SearchPageProps {
 }
 
 const PRESET_KEYWORDS = [".NET", "Software Engineer", "Backend", "Full Stack"];
+
+const INDEED_CDP_POWERSHELL_CMD =
+  '& "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222 --user-data-dir="C:\\Proyectos\\search_job\\jobhunt-ai-matcher\\storage\\browser_profiles\\indeed_cdp" "https://mx.indeed.com/jobs?q=.NET&l=M%C3%A9xico"';
 
 const ALL_PORTALS: { id: SearchPortalType; label: string; domain: string }[] = [
   { id: "occ", label: "OCCMundial", domain: "occ.com.mx" },
@@ -85,7 +93,6 @@ export function SearchPage({
     "occ",
     "computrabajo",
     "talenteca",
-    "indeed",
   ]);
   const [modalities, setModalities] = useState<ModalityType[]>([
     "remoto",
@@ -96,8 +103,70 @@ export function SearchPage({
   const [minMatchScore, setMinMatchScore] = useState(70);
   const [maxPerPortal, setMaxPerPortal] = useState(10);
   const [headless, setHeadless] = useState(true);
+  const previousHeadlessRef = useRef<boolean>(true);
   const [searchLLM, setSearchLLM] = useState<LLMSelection>(globalLLM);
   const llmTouchedRef = useRef(false);
+
+  // Indeed CDP status & clipboard state
+  const isIndeedSelected = portals.includes("indeed");
+  const [cdpStatus, setCdpStatus] = useState<IndeedCDPStatusResponse | null>(null);
+  const [checkingCdp, setCheckingCdp] = useState(false);
+  const [copiedCdpCmd, setCopiedCdpCmd] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const checkIndeedCDPStatus = useCallback(async () => {
+    setCheckingCdp(true);
+    try {
+      const status = await apiClient.getIndeedCDPStatus();
+      setCdpStatus(status);
+    } catch {
+      setCdpStatus({
+        configured: false,
+        connected: false,
+        cdp_url: null,
+        browser: null,
+      });
+    } finally {
+      setCheckingCdp(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isIndeedSelected) {
+      void checkIndeedCDPStatus();
+    }
+  }, [isIndeedSelected, checkIndeedCDPStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyCdpCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(INDEED_CDP_POWERSHELL_CMD);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = INDEED_CDP_POWERSHELL_CMD;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    setCopiedCdpCmd(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedCdpCmd(false);
+      copyTimerRef.current = null;
+    }, 2000);
+  };
 
   // Sync default global LLM if user hasn't explicitly customized this form's LLM
   useEffect(() => {
@@ -192,11 +261,27 @@ export function SearchPage({
   };
 
   const togglePortal = (portalId: SearchPortalType) => {
-    setPortals((prev) =>
-      prev.includes(portalId)
-        ? prev.filter((p) => p !== portalId)
-        : [...prev, portalId]
-    );
+    const wasIndeed = portals.includes("indeed");
+    let nextPortals: SearchPortalType[];
+
+    if (portalId === "indeed") {
+      nextPortals = wasIndeed ? [] : ["indeed"];
+    } else {
+      const withoutIndeed = portals.filter((p) => p !== "indeed");
+      nextPortals = withoutIndeed.includes(portalId)
+        ? withoutIndeed.filter((p) => p !== portalId)
+        : [...withoutIndeed, portalId];
+    }
+
+    const isNowIndeed = nextPortals.includes("indeed");
+    setPortals(nextPortals);
+
+    if (!wasIndeed && isNowIndeed) {
+      previousHeadlessRef.current = headless;
+      setHeadless(false);
+    } else if (wasIndeed && !isNowIndeed) {
+      setHeadless(previousHeadlessRef.current);
+    }
   };
 
   const toggleModality = (modId: ModalityType) => {
@@ -484,6 +569,116 @@ export function SearchPage({
             </div>
           </div>
 
+          {/* Tarjeta contextual de Chrome CDP (visible SOLO cuando Indeed está seleccionado) */}
+          {isIndeedSelected && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-4 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Terminal className="h-4 w-4 text-[#1B365D]" />
+                  <span className="text-xs font-bold uppercase tracking-wide text-[#1B365D]">
+                    Modo Chrome CDP para Indeed MX
+                  </span>
+                  {checkingCdp ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Verificando conexión...
+                    </span>
+                  ) : cdpStatus?.connected ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                      Chrome CDP conectado y listo
+                      {cdpStatus.browser ? (
+                        <span className="font-normal text-emerald-700">
+                          ({cdpStatus.browser})
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                      <span className="h-2 w-2 rounded-full bg-amber-500" />
+                      Chrome CDP no detectado — ejecuta el comando en PowerShell antes de iniciar
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void checkIndeedCDPStatus()}
+                  disabled={checkingCdp}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${checkingCdp ? "animate-spin" : ""}`}
+                  />
+                  Verificar conexión
+                </button>
+              </div>
+
+              {cdpStatus && !cdpStatus.configured && (
+                <div className="mt-2.5 flex items-center gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Configura{" "}
+                    <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px]">
+                      INDEED_CDP_URL=http://127.0.0.1:9222
+                    </code>{" "}
+                    en <code className="font-mono text-[11px]">backend/.env</code> y reinicia el backend para habilitar la conexión CDP.
+                  </span>
+                </div>
+              )}
+
+              <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-slate-700">
+                <li>Abre PowerShell y pega el comando de abajo.</li>
+                <li>
+                  Verifica que carguen las ofertas de Indeed en esa ventana de Chrome (no la cierres).
+                </li>
+                <li>
+                  Haz clic en <strong>Verificar conexión</strong> y luego en{" "}
+                  <strong>Iniciar Búsqueda</strong>.
+                </li>
+              </ol>
+
+              <div className="mt-3 rounded-lg border border-slate-300 bg-slate-900 p-3 text-slate-100">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] uppercase tracking-wide text-slate-400">
+                    PowerShell
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCdpCommand()}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      copiedCdpCmd
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    }`}
+                  >
+                    {copiedCdpCmd ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        ¡Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar comando
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-emerald-300">
+                  <code>{INDEED_CDP_POWERSHELL_CMD}</code>
+                </pre>
+              </div>
+
+              <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Info className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span>
+                  Al elegir Indeed se desmarcan automáticamente los demás portales para evitar conflictos con el Modo Headless.
+                </span>
+              </p>
+            </div>
+          )}
+
           {/* IA + Headless toggle */}
           <div className="grid grid-cols-1 items-end gap-4 border-t border-slate-100 pt-4 md:grid-cols-3">
             <div className="md:col-span-2">
@@ -500,7 +695,13 @@ export function SearchPage({
             </div>
 
             <div className="flex flex-col gap-2">
-              <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+              <label
+                className={`flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs ${
+                  isIndeedSelected
+                    ? "cursor-not-allowed opacity-60"
+                    : "cursor-pointer"
+                }`}
+              >
                 <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                   {headless ? (
                     <EyeOff className="h-3.5 w-3.5 text-slate-500" />
@@ -512,14 +713,21 @@ export function SearchPage({
                 <input
                   type="checkbox"
                   checked={headless}
-                  onChange={(e) => setHeadless(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#1B365D]"
+                  disabled={isIndeedSelected}
+                  onChange={(e) => {
+                    if (isIndeedSelected) return;
+                    previousHeadlessRef.current = e.target.checked;
+                    setHeadless(e.target.checked);
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-[#1B365D] disabled:cursor-not-allowed"
                 />
               </label>
               <span className="text-[11px] text-slate-500">
-                {headless
-                  ? "Segundo plano silencioso (recomendado)."
-                  : "Abre Chromium visible para depurar o resolver CAPTCHA."}
+                {isIndeedSelected
+                  ? "Desactivado automáticamente en modo Indeed (CDP)"
+                  : headless
+                    ? "Segundo plano silencioso (recomendado)."
+                    : "Abre Chromium visible para depurar o resolver CAPTCHA."}
               </span>
             </div>
           </div>

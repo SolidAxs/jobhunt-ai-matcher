@@ -354,3 +354,10 @@ export interface DebugArtifactListResponse {
   items: DebugArtifactInfo[];
   total: number;
 }
+
+export interface IndeedCDPStatusResponse {
+  configured: boolean;
+  connected: boolean;
+  cdp_url: string | null;
+  browser: string | null;
+}

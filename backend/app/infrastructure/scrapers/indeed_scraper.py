@@ -22,6 +22,12 @@ from app.infrastructure.scrapers.base_playwright_scraper import (
 
 logger = logging.getLogger(__name__)
 
+_INDEED_HARD_CLOUDFLARE_SIGNATURES_ES = (
+    "verificación adicional requerida",
+    "id de ray",
+    "resolución de problemas de errores de cloudflare",
+)
+
 _EXTRACT_INDEED_RIGHT_PANE_JS = """
 () => {
     const paneRoot = document.querySelector('#jobsearch-ViewjobPaneWrapper')
@@ -401,6 +407,34 @@ class IndeedScraper(BasePlaywrightScraper):
         logger.warning(timeout_msg)
         return False
 
+    @staticmethod
+    def _detect_hard_cloudflare_es(html: str, body_text: str = "") -> str | None:
+        """Detecta señales en español de bloqueo duro de Cloudflare en Indeed."""
+        combined = f"{html.lower()}\n{body_text.lower()}"
+        for sig in _INDEED_HARD_CLOUDFLARE_SIGNATURES_ES:
+            if sig in combined:
+                return sig
+        return None
+
+    def _classify_indeed_block(
+        self,
+        status_code: int,
+        html: str,
+        body_text: str = "",
+    ) -> tuple[str, str, bool] | None:
+        """Clasifica bloqueos en Indeed indicando (error_type, reason, is_hard_block)."""
+        hard_sig = self._detect_hard_cloudflare_es(html, body_text)
+        if hard_sig is not None:
+            return (
+                "cloudflare",
+                f"Bloqueo duro de Cloudflare detectado en Indeed ('{hard_sig}').",
+                True,
+            )
+        block = self._pw.classify_block(status_code, html, body_text)
+        if block is None:
+            return None
+        return block[0], block[1], False
+
     async def _check_page_block(
         self,
         page: Page,
@@ -414,11 +448,11 @@ class IndeedScraper(BasePlaywrightScraper):
         body_text = (
             await page.evaluate("() => document.body ? document.body.innerText : ''") or ""
         ).strip()
-        block = self._pw.classify_block(status_code, html, body_text)
-        if block is None:
+        classified = self._classify_indeed_block(status_code, html, body_text)
+        if classified is None:
             return
 
-        error_type, reason = block
+        error_type, reason, is_hard_block = classified
         low_combined = f"{html.lower()}\n{body_text.lower()}"
         is_cf_or_human_gate = error_type == "cloudflare" or (
             error_type == "captcha" and ("verify you are human" in low_combined or "cf-turnstile" in low_combined)
@@ -427,7 +461,7 @@ class IndeedScraper(BasePlaywrightScraper):
         if is_cf_or_human_gate:
             self._cf_encountered_in_run = True
 
-        if not headless and is_cf_or_human_gate:
+        if not headless and is_cf_or_human_gate and not is_hard_block:
             resolved = await self._wait_for_cloudflare_resolution(
                 page,
                 target_url=target_url,
@@ -553,13 +587,17 @@ class IndeedScraper(BasePlaywrightScraper):
         pane = await page.evaluate(_EXTRACT_INDEED_RIGHT_PANE_JS)
         pane_html = pane.get("pane_html") or ""
         if pane_html:
-            block = self._pw.classify_block(200, pane_html, pane.get("description_full") or "")
-            if block is not None:
-                error_type, reason = block
+            classified_pane = self._classify_indeed_block(
+                200,
+                pane_html,
+                pane.get("description_full") or "",
+            )
+            if classified_pane is not None:
+                error_type, reason, is_hard_block = classified_pane
                 if error_type in ("cloudflare", "captcha"):
                     self._cf_encountered_in_run = True
                 resolved = False
-                if not headless and error_type in ("cloudflare", "captcha"):
+                if not headless and error_type in ("cloudflare", "captcha") and not is_hard_block:
                     resolved = await self._wait_for_cloudflare_resolution(
                         page,
                         target_url=page.url,

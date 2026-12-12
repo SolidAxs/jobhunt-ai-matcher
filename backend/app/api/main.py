@@ -60,6 +60,7 @@ def create_app(
     pw_manager = playwright_manager or PlaywrightManager(
         nav_timeout_ms=app_settings.scraper_nav_timeout_ms,
         debug_dir=debug_dir or DEBUG_DIR,
+        indeed_cdp_url=app_settings.INDEED_CDP_URL,
     )
     pdf_gen = HarvardPDFGenerator(pw_manager)
     scrapers = (
