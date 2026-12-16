@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 
 from app.domain.models.cv import BaseCVConfig
-from app.domain.models.document import AdaptedSkillCategory
+from app.domain.models.document import AdaptedSkillCategory, DocumentLanguage
+from app.domain.services.skill_sanitizer import sanitize_and_deduplicate_skills
 from app.domain.services.veracity_guard import VeracityGuard
 
 
@@ -136,31 +137,15 @@ class ATSSynonymEngine:
         categories: list[AdaptedSkillCategory],
         job_title: str,
         job_description: str,
+        language: DocumentLanguage | None = None,
     ) -> list[AdaptedSkillCategory]:
-        """Para Modo 2 (ATS Seguro): añade sinónimos naturales visibles junto a skills relevantes."""
-        job_text_lower = f"{job_title}\n{job_description}".lower()
-        canonical_lookup = {k.lower(): v for k, v in self._allowed_synonym_groups.items()}
-        enriched: list[AdaptedSkillCategory] = []
+        """Desacoplado de synonyms_map.json: nunca inyecta listas de alias entre paréntesis.
 
-        for cat in categories:
-            new_items: list[str] = []
-            for item in cat.items:
-                base_name = item.split("(", 1)[0].strip()
-                variants = canonical_lookup.get(base_name.lower())
-                if not variants or "(" in item:
-                    new_items.append(item)
-                    continue
-
-                # Seleccionar hasta 2 variantes clave (priorizando las mencionadas en la vacante)
-                extras = [v for v in variants if v.lower() != base_name.lower()]
-                in_job = [v for v in extras if _contains_term(job_text_lower, v)]
-                chosen = (in_job + [v for v in extras if v not in in_job])[:2]
-                if chosen and (_contains_term(job_text_lower, base_name) or in_job):
-                    new_items.append(f"{base_name} ({', '.join(chosen)})")
-                else:
-                    new_items.append(item)
-            enriched.append(AdaptedSkillCategory(label=cat.label, items=new_items))
-        return enriched
+        Conserva la firma por compatibilidad y devuelve categorías sanitizadas y deduplicadas
+        usando únicamente nombres canónicos confirmados de base_cv.yaml.
+        """
+        _ = (job_title, job_description)
+        return sanitize_and_deduplicate_skills(categories, self._cv, language=language)
 
     def _is_anchored_to_confirmed(self, candidate_lower: str) -> bool:
         for skill_lower in self._confirmed_lower:

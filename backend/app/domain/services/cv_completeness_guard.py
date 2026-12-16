@@ -14,6 +14,7 @@ from app.domain.models.document import (
     DocumentLanguage,
     strip_html_and_markdown,
 )
+from app.domain.services.skill_sanitizer import sanitize_and_deduplicate_skills
 from app.domain.services.veracity_guard import VeracityGuard
 
 logger = logging.getLogger(__name__)
@@ -225,11 +226,21 @@ class CVCompletenessGuard:
             language=updated.language,
             veracity_guard=veracity_guard,
         )
+        updated.skill_categories = sanitize_and_deduplicate_skills(
+            updated.skill_categories,
+            cv,
+            language=updated.language,
+        )
         updated.skill_categories = cls._ensure_essential_skill_categories(
             updated.skill_categories,
             cv,
             language=updated.language,
             veracity_guard=veracity_guard,
+        )
+        updated.skill_categories = sanitize_and_deduplicate_skills(
+            updated.skill_categories,
+            cv,
+            language=updated.language,
         )
         updated.featured_projects = cls._ensure_featured_projects(
             updated.featured_projects,

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from app.api.main import create_app
 from app.core.config import Settings
@@ -134,7 +135,7 @@ def test_pii_sanitizer_excludes_sensitive_data_from_all_llm_prompts() -> None:
     )
     assert PIISanitizer.find_pii_leaks(sys_m + "\n" + usr_m, cv) == []
     assert "soft_skills" in sys_m
-    assert json.loads(usr_m)["candidate_profile_sanitized"]["soft_skills"] == cv.soft_skills
+    assert yaml.safe_load(usr_m)["candidate_profile_sanitized"]["soft_skills"] == cv.soft_skills
 
     sys_cv, usr_cv = build_cv_adaptation_prompts(
         cv=cv,
@@ -153,7 +154,7 @@ def test_pii_sanitizer_excludes_sensitive_data_from_all_llm_prompts() -> None:
     assert "AI-Augmented Engineering" in sys_cv
     assert "omitir cualquier empresa" in sys_cv
     assert "máximo 2 páginas" in sys_cv
-    usr_cv_payload = json.loads(usr_cv)["candidate_profile_sanitized"]
+    usr_cv_payload = yaml.safe_load(usr_cv)["candidate_profile_sanitized"]
     assert usr_cv_payload["soft_skills"] == cv.soft_skills
     assert len(usr_cv_payload["featured_projects"]) == 5
 
@@ -168,7 +169,7 @@ def test_pii_sanitizer_excludes_sensitive_data_from_all_llm_prompts() -> None:
     assert PIISanitizer.find_pii_leaks(sys_cl + "\n" + usr_cl, cv) == []
     assert "soft_skills" in sys_cl
     assert "sign_off" in sys_cl
-    assert json.loads(usr_cl)["candidate_profile_sanitized"]["soft_skills"] == cv.soft_skills
+    assert yaml.safe_load(usr_cl)["candidate_profile_sanitized"]["soft_skills"] == cv.soft_skills
 
 
 @pytest.mark.asyncio

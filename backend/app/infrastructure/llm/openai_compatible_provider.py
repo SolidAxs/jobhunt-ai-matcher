@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
 from pydantic import BaseModel, ValidationError
@@ -35,6 +35,25 @@ def _extract_json_object(raw: str) -> str:
     return cleaned
 
 
+def _strip_verbose_schema_keys(node: Any) -> Any:
+    """Elimina metadatos verbosos ('title', 'description') del JSON Schema para ahorrar tokens."""
+    if isinstance(node, dict):
+        return {
+            key: _strip_verbose_schema_keys(val)
+            for key, val in node.items()
+            if key not in ("title", "description")
+        }
+    if isinstance(node, list):
+        return [_strip_verbose_schema_keys(item) for item in node]
+    return node
+
+
+def build_compact_json_schema(response_model: type[BaseModel]) -> str:
+    """Serializa el JSON Schema de Pydantic en formato minificado sin claves redundantes."""
+    compact = _strip_verbose_schema_keys(response_model.model_json_schema())
+    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+
+
 class OpenAICompatibleProvider(BaseLLMProvider):
     """Un solo adaptador basado en openai.AsyncOpenAI con base_url configurable.
 
@@ -60,6 +79,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self._require_api_key = require_api_key
         self._extra_headers = extra_headers or {}
 
+    @property
+    def default_model(self) -> str:
+        return self._default_model
+
     async def generate_structured(
         self,
         *,
@@ -75,7 +98,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
             )
 
         active_model = (model or self._default_model).strip()
-        schema_json = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
+        schema_json = build_compact_json_schema(response_model)
         full_system = (
             f"{system_prompt}\n\n"
             "ESQUEMA JSON OBLIGATORIO (responde ÚNICAMENTE con un objeto JSON válido que cumpla este JSON Schema, "
@@ -148,7 +171,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
                         {
                             "role": "user",
                             "content": (
-                                f"Tu respuesta JSON anterior no cumplió el esquema Pydantic: {exc}. "
+                                f"Tu respuesta JSON anterior no cumplió el esquema Pydantic: {str(exc)[:600]}. "
                                 "Corrige todos los campos y devuelve ÚNICAMENTE un objeto JSON válido."
                             ),
                         }

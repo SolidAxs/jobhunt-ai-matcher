@@ -22,6 +22,7 @@ class LLMResult(Generic[T]):
 
 class BaseLLMProvider(ABC):
     provider_name: LLMProviderType
+    default_model: str = ""
 
     @abstractmethod
     async def generate_structured(

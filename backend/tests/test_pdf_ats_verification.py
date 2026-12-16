@@ -171,6 +171,7 @@ async def test_harvard_pdf_mode2_safe_natural_en_and_cover_letter(
         categories=payload_en.skill_categories,
         job_title="Senior Full-Stack Engineer",
         job_description=job_desc,
+        language="en",
     )
 
     generator = HarvardPDFGenerator(playwright_manager)
@@ -189,12 +190,15 @@ async def test_harvard_pdf_mode2_safe_natural_en_and_cover_letter(
         en_text = "\n".join((page.extract_text() or "") for page in pdf.pages)
         tiny_chars = [c for page in pdf.pages for c in page.chars if c["size"] <= 2.0]
 
-    # En Modo 2 NO existe texto oculto de 1px, pero sí sinónimos visibles y metadatos /Keywords
+    # En Modo 2 NO existe texto oculto de 1px ni keyword stuffing entre paréntesis;
+    # synonyms_map.json solo alimenta /Keywords en metadatos PDF.
     assert len(tiny_chars) == 0, "En Modo 2 (safe_natural) no debe existir texto blanco de 1px."
     assert "PROFESSIONAL SUMMARY" in en_text
     assert "PROFESSIONAL EXPERIENCE" in en_text
     assert "TECHNICAL SKILLS" in en_text
-    assert "React (" in en_text
+    assert "React JS" in en_text
+    assert "React (" not in en_text
+    assert "JavaScript (" not in en_text
     assert guard.find_violations(en_text, allow_honest_bridges=False) == []
 
     meta_en = PdfReader(str(cv_en_pdf)).metadata

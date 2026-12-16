@@ -510,3 +510,66 @@
 [1211/034832.812:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
 [1211/034833.761:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
 [1211/034834.768:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152903.153:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152905.805:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152906.188:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152906.811:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152908.396:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152910.820:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152913.700:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152918.720:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152920.932:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152928.738:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152931.195:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/152940.947:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152948.416:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152948.750:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152949.602:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152951.105:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152957.080:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/152958.342:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153002.153:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153006.083:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153008.273:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153009.587:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153546.173:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153602.460:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153607.521:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153608.797:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153644.737:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153647.391:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153647.819:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153648.567:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153650.289:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153652.410:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153653.314:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153657.059:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153700.543:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153702.422:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153705.902:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153706.846:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153706.847:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153710.914:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153715.388:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153715.388:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153715.388:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153715.388:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153715.388:ERROR:gpu\command_buffer\service\shared_image\shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[1215/153720.930:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153722.434:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153737.919:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153738.944:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153740.286:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153740.937:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153748.785:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153751.454:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153755.261:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153759.019:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153801.681:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.
+[1215/153803.518:WARNING:net\dns\dns_config_service_win.cc:607] Failed to read DnsConfig.

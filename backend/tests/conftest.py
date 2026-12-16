@@ -10,6 +10,7 @@ from typing import Any, TypeVar
 
 import pytest
 import pytest_asyncio
+import yaml
 from pydantic import BaseModel
 
 from app.core.config import LLMProviderType, Settings
@@ -71,7 +72,11 @@ class DeterministicMockLLMProvider(BaseLLMProvider):
         if self._fail_with is not None:
             raise self._fail_with
 
-        payload_dict = json.loads(user_prompt.split("\n\n[CORRECCIÓN", 1)[0])
+        raw_block = user_prompt.split("\n\n[CORRECCIÓN", 1)[0]
+        try:
+            payload_dict = json.loads(raw_block)
+        except json.JSONDecodeError:
+            payload_dict = yaml.safe_load(raw_block)
 
         if response_model is JobMatchLLMOutput:
             vacancy = payload_dict["vacancy"]

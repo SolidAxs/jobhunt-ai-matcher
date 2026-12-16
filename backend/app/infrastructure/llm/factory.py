@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -17,7 +18,10 @@ from app.core.exceptions import (
 from app.domain.models.search import LLMProvidersResponse, LLMProviderStatus
 from app.domain.ports.llm_provider import BaseLLMProvider, LLMResult
 from app.infrastructure.llm.gemini_provider import GeminiProvider
-from app.infrastructure.llm.openai_compatible_provider import OpenAICompatibleProvider
+from app.infrastructure.llm.openai_compatible_provider import (
+    OpenAICompatibleProvider,
+    build_compact_json_schema,
+)
 from app.infrastructure.llm.transient import classify_transient_llm_error
 
 logger = logging.getLogger(__name__)
@@ -30,6 +34,19 @@ _PROVIDER_LABELS: dict[LLMProviderType, str] = {
     "openai": "OpenAI",
     "ollama": "Ollama (Local)",
 }
+
+
+def estimate_approx_tokens(
+    system_prompt: str,
+    user_prompt: str,
+    response_model: type[BaseModel] | None = None,
+    provider: LLMProviderType | None = None,
+) -> int:
+    """Estima tokens aproximados de entrada (~3.5 chars/token, conservador para ES/EN + YAML/JSON)."""
+    total_chars = len(system_prompt) + len(user_prompt)
+    if response_model is not None and provider != "gemini":
+        total_chars += len(build_compact_json_schema(response_model))
+    return max(1, math.ceil(total_chars / 3.5))
 
 
 class LLMRouter:
@@ -114,14 +131,30 @@ class LLMRouter:
             providers=statuses,
         )
 
+    def resolve_model(
+        self,
+        provider: LLMProviderType,
+        model_override: str | None = None,
+    ) -> str:
+        """Resuelve el modelo efectivo para `provider`: override explícito o default de ESE proveedor."""
+        if model_override and model_override.strip():
+            return model_override.strip()
+        adapter = self.get_provider(provider)
+        adapter_default = getattr(adapter, "default_model", None) or getattr(adapter, "_default_model", None)
+        if isinstance(adapter_default, str) and adapter_default.strip():
+            return adapter_default.strip()
+        return self._settings.default_model_for(provider).strip()
+
     def _build_execution_chain(
         self,
         requested_provider: LLMProviderType | None,
+        *,
+        allow_fallback: bool,
     ) -> list[LLMProviderType]:
         primary: LLMProviderType = requested_provider or self._settings.default_llm_provider
         if not self.is_configured(primary):
-            # Si el usuario pidió explícitamente uno no configurado, fallamos claro.
-            if requested_provider is not None:
+            # Si el usuario pidió explícitamente uno no configurado o sin fallback, fallamos claro.
+            if requested_provider is not None or not allow_fallback:
                 raise LLMProviderNotConfiguredError(
                     f"El proveedor '{primary}' no está configurado en backend/.env."
                 )
@@ -135,6 +168,9 @@ class LLMRouter:
                     "Configura al menos una API key (Gemini, Groq, OpenRouter, OpenAI) o activa OLLAMA_ENABLED=true."
                 )
             return configured_fallbacks
+
+        if not allow_fallback:
+            return [primary]
 
         chain: list[LLMProviderType] = [primary]
         for candidate in self._settings.fallback_provider_list:
@@ -151,14 +187,49 @@ class LLMRouter:
         provider_override: LLMProviderType | None = None,
         model_override: str | None = None,
         temperature: float = 0.2,
+        allow_fallback: bool | None = None,
     ) -> LLMResult[T]:
-        chain = self._build_execution_chain(provider_override)
+        requested_provider: LLMProviderType | None = None
+        if isinstance(provider_override, str) and provider_override.strip():
+            requested_provider = provider_override.strip().lower()  # type: ignore[assignment]
+        requested_model: str | None = (
+            model_override.strip() if isinstance(model_override, str) and model_override.strip() else None
+        )
+
+        # Cuando el usuario especifica explícitamente `llm_provider`, desactivamos el fallback
+        # silencioso a otros proveedores (ej. groq) para propagar siempre el error real elegido.
+        effective_allow_fallback = (
+            (requested_provider is None) if allow_fallback is None else allow_fallback
+        )
+        chain = self._build_execution_chain(
+            requested_provider,
+            allow_fallback=effective_allow_fallback,
+        )
         recoverable_errors: list[tuple[str, str]] = []
 
         for idx, provider_name in enumerate(chain):
             adapter = self.get_provider(provider_name)
             # Solo aplicar model_override al proveedor principal; los fallbacks usan su modelo por defecto
-            selected_model = model_override if idx == 0 else None
+            resolved_model = self.resolve_model(
+                provider_name,
+                requested_model if idx == 0 else None,
+            )
+            approx_tokens = estimate_approx_tokens(
+                system_prompt,
+                user_prompt,
+                response_model=response_model,
+                provider=provider_name,
+            )
+            logger.info(
+                "requested=(%s, %s) -> resolved=(%s, %s) | approx_tokens=%d | response_model=%s | allow_fallback=%s",
+                requested_provider,
+                requested_model,
+                provider_name,
+                resolved_model,
+                approx_tokens,
+                response_model.__name__,
+                effective_allow_fallback,
+            )
             next_provider = chain[idx + 1] if idx + 1 < len(chain) else None
 
             try:
@@ -166,7 +237,7 @@ class LLMRouter:
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     response_model=response_model,
-                    model=selected_model,
+                    model=resolved_model,
                     temperature=temperature,
                 )
             except Exception as exc:
@@ -191,7 +262,7 @@ class LLMRouter:
                             system_prompt=system_prompt,
                             user_prompt=user_prompt,
                             response_model=response_model,
-                            model=selected_model,
+                            model=resolved_model,
                             temperature=temperature,
                         )
                     except Exception as retry_exc:
@@ -200,6 +271,15 @@ class LLMRouter:
                             raise
                         kind, reason_code, _ = retry_classified
                         final_exc = retry_exc
+
+                if not effective_allow_fallback:
+                    logger.error(
+                        "[LLM Explicit Error] %s (%s) falló sin fallback: %s",
+                        provider_name,
+                        resolved_model,
+                        final_exc,
+                    )
+                    raise final_exc
 
                 if next_provider is not None:
                     fb_msg = f"[LLM Fallback] {provider_name} ({reason_code}) -> fallback a {next_provider}"

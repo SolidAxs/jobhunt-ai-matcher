@@ -111,7 +111,7 @@ def test_ats_synonym_engine_expands_confirmed_and_blocks_forbidden() -> None:
     assert all("kafka" not in k.lower() for k in keywords)
     assert all("kubernetes" not in k.lower() for k in keywords)
 
-    # Modo 2: enriquecimiento natural
+    # Modo 2: desacoplado de synonyms_map.json (sin keyword stuffing entre paréntesis)
     cv_payload = build_sample_cv_payload(cv, "es")
     enriched = engine.enrich_skill_categories_natural(
         categories=cv_payload.skill_categories,
@@ -119,7 +119,9 @@ def test_ats_synonym_engine_expands_confirmed_and_blocks_forbidden() -> None:
         job_description="React JS, JavaScript, TypeScript, .NET Core",
     )
     frontend_cat = next(c for c in enriched if c.label == "Frontend")
-    assert any(item.startswith("React (") for item in frontend_cat.items)
+    assert "React JS" in frontend_cat.items
+    assert "JavaScript" in frontend_cat.items
+    assert all("(" not in item for item in frontend_cat.items)
 
 
 @pytest.mark.asyncio

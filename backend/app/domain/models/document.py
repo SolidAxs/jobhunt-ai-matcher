@@ -7,7 +7,7 @@ import re
 from typing import Literal
 import unicodedata
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import LLMProviderType
 from app.domain.models.cv import (
@@ -324,11 +324,33 @@ def format_cover_letter_plain_text(
 
 
 class GenerateDocumentsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     output_language: OutputLanguageMode = "both"
     ats_mode: ATSMode = "invisible_layer"
     regenerate: bool = False
     llm_provider: LLMProviderType | None = None
     llm_model: str | None = None
+
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def _normalize_llm_provider(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or None
+        return value
+
+    @field_validator("llm_model", mode="before")
+    @classmethod
+    def _normalize_llm_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
 
 
 class GeneratedDocumentInfo(BaseModel):

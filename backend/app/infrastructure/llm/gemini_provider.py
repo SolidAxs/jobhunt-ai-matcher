@@ -35,6 +35,10 @@ class GeminiProvider(BaseLLMProvider):
         self._api_key = api_key.strip()
         self._default_model = default_model.strip()
 
+    @property
+    def default_model(self) -> str:
+        return self._default_model
+
     async def generate_structured(
         self,
         *,

@@ -19,6 +19,7 @@ from app.domain.models.document import (
 from app.domain.ports.pdf_generator import BasePDFGenerator
 from app.domain.services.cv_completeness_guard import CVCompletenessGuard
 from app.domain.services.pii_sanitizer import PIISanitizer
+from app.domain.services.skill_sanitizer import sanitize_and_deduplicate_skills
 from app.domain.services.synonym_engine import ATSSynonymEngine
 from app.domain.services.veracity_guard import VeracityGuard
 from app.infrastructure.database.repositories import (
@@ -60,6 +61,16 @@ class GenerateDocumentsUseCase:
         job = await self._job_repo.get_by_id(job_id)
         if job is None:
             raise NotFoundError(f"Vacante '{job_id}' no encontrada.")
+
+        logger.info(
+            "GenerateDocumentsUseCase: job_id=%s requested=(%s, %s) output_language=%s ats_mode=%s regenerate=%s",
+            job_id,
+            request.llm_provider,
+            request.llm_model,
+            request.output_language,
+            request.ats_mode,
+            request.regenerate,
+        )
 
         cv, _raw_yaml, _cv_hash = self._config_repo.load_cv()
         synonyms_map = self._config_repo.load_synonyms()
@@ -115,12 +126,14 @@ class GenerateDocumentsUseCase:
                     llm_suggested_synonyms=cv_payload.llm_suggested_confirmed_synonyms,
                 )
 
-                if request.ats_mode == "safe_natural":
-                    cv_payload.skill_categories = synonym_engine.enrich_skill_categories_natural(
-                        categories=cv_payload.skill_categories,
-                        job_title=job.title,
-                        job_description=job.description_full,
-                    )
+                # Sanitización determinista de skills antes de renderizar Jinja2/PDF:
+                # synonyms_map.json se usa únicamente para cobertura/metadatos ATS (cv_keywords),
+                # NUNCA para anexar alias entre paréntesis dentro de skill_categories.
+                cv_payload.skill_categories = sanitize_and_deduplicate_skills(
+                    cv_payload.skill_categories,
+                    cv,
+                    language=lang,
+                )
 
                 cv_file = target_dir / f"CV_{lang_tag}_{folder_name}.pdf"
                 rendered_cv = await self._pdf_generator.render_cv(
@@ -255,6 +268,7 @@ class GenerateDocumentsUseCase:
         if leaks:
             raise RuntimeError(f"PIISanitizer detectó fuga en prompt de CV: {leaks}")
 
+        allow_fallback = request.llm_provider is None
         result = await self._llm_router.generate_structured(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -262,6 +276,7 @@ class GenerateDocumentsUseCase:
             provider_override=request.llm_provider,
             model_override=request.llm_model,
             temperature=0.2,
+            allow_fallback=allow_fallback,
         )
         violations = guard.validate_cv_payload(result.data)
         if violations:
@@ -278,6 +293,7 @@ class GenerateDocumentsUseCase:
                 provider_override=request.llm_provider,
                 model_override=request.llm_model,
                 temperature=0.1,
+                allow_fallback=allow_fallback,
             )
 
         sanitized_payload = guard.sanitize_cv_payload(result.data)
@@ -316,6 +332,7 @@ class GenerateDocumentsUseCase:
         if leaks:
             raise RuntimeError(f"PIISanitizer detectó fuga en prompt de Carta: {leaks}")
 
+        allow_fallback = request.llm_provider is None
         result = await self._llm_router.generate_structured(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -323,6 +340,7 @@ class GenerateDocumentsUseCase:
             provider_override=request.llm_provider,
             model_override=request.llm_model,
             temperature=0.25,
+            allow_fallback=allow_fallback,
         )
         violations = guard.validate_cover_letter(result.data)
         if violations:
@@ -339,6 +357,7 @@ class GenerateDocumentsUseCase:
                 provider_override=request.llm_provider,
                 model_override=request.llm_model,
                 temperature=0.1,
+                allow_fallback=allow_fallback,
             )
 
         payload = guard.sanitize_cover_letter_payload(
