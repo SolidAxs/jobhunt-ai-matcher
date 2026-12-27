@@ -9,6 +9,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { API_BASE_URL, ApiError, apiClient } from "./services/api";
 import type {
   HealthResponse,
+  JobOfferDetail,
   LLMProvidersResponse,
   LLMSelection,
 } from "./types/api";
@@ -30,6 +31,7 @@ export default function App() {
 
   // Cross-tab navigation & Job Detail modal
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [selectedJob, setSelectedJob] = useState<JobOfferDetail | null>(null);
   const [resultsSearchRunFilter, setResultsSearchRunFilter] = useState<
     string | null
   >(null);
@@ -130,8 +132,14 @@ export default function App() {
           <ManualJobPage
             providersResponse={providersResponse}
             globalLLM={globalLLM}
-            onJobCreated={() => setResultsRefreshKey((k) => k + 1)}
-            onOpenJobDetail={(jobId) => setSelectedJobId(jobId)}
+            onJobCreated={(createdJob) => {
+              setSelectedJob(createdJob);
+              setResultsRefreshKey((k) => k + 1);
+            }}
+            onOpenJobDetail={(job) => {
+              setSelectedJob(job);
+              setSelectedJobId(job.id);
+            }}
           />
         )}
 
@@ -140,7 +148,10 @@ export default function App() {
             searchRunIdFilter={resultsSearchRunFilter}
             onClearSearchRunFilter={() => setResultsSearchRunFilter(null)}
             refreshKey={resultsRefreshKey}
-            onSelectJob={(jobId) => setSelectedJobId(jobId)}
+            onSelectJob={(jobId) => {
+              setSelectedJob((prev) => (prev?.id === jobId ? prev : null));
+              setSelectedJobId(jobId);
+            }}
           />
         )}
 
@@ -149,10 +160,15 @@ export default function App() {
 
       {selectedJobId && (
         <JobDetailModal
+          key={`${selectedJobId}:${selectedJob?.id === selectedJobId ? selectedJob.updated_at : ""}`}
           jobId={selectedJobId}
+          initialDetail={selectedJob?.id === selectedJobId ? selectedJob : null}
           providersResponse={providersResponse}
           globalLLM={globalLLM}
-          onClose={() => setSelectedJobId(null)}
+          onClose={() => {
+            setSelectedJobId(null);
+            setSelectedJob(null);
+          }}
           onJobUpdated={() => setResultsRefreshKey((k) => k + 1)}
         />
       )}

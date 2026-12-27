@@ -62,9 +62,14 @@ class GenerateDocumentsUseCase:
         if job is None:
             raise NotFoundError(f"Vacante '{job_id}' no encontrada.")
 
+        desc_preview = " ".join(job.description_full.split())[:80]
         logger.info(
-            "GenerateDocumentsUseCase: job_id=%s requested=(%s, %s) output_language=%s ats_mode=%s regenerate=%s",
+            "GenerateDocumentsUseCase: job_id=%s title=%r description_length=%d "
+            "description_preview_80=%r requested=(%s, %s) output_language=%s ats_mode=%s regenerate=%s",
             job_id,
+            job.title,
+            len(job.description_full),
+            desc_preview,
             request.llm_provider,
             request.llm_model,
             request.output_language,
@@ -86,11 +91,20 @@ class GenerateDocumentsUseCase:
         role_slug = sanitize_filename_segment(job.title, max_length=40, fallback="Puesto")
         folder_name = f"{company_slug}_{role_slug}"
         target_dir = self._outputs_root / folder_name
-        target_dir.mkdir(parents=True, exist_ok=True)
         try:
             rel_output_dir = target_dir.relative_to(PROJECT_ROOT).as_posix()
         except ValueError:
             rel_output_dir = target_dir.as_posix()
+
+        if await self._job_repo.folder_in_use_by_other_job(rel_output_dir, exclude_job_id=job.id):
+            folder_name = f"{company_slug}_{role_slug}_{job.id[:8]}"
+            target_dir = self._outputs_root / folder_name
+            try:
+                rel_output_dir = target_dir.relative_to(PROJECT_ROOT).as_posix()
+            except ValueError:
+                rel_output_dir = target_dir.as_posix()
+
+        target_dir.mkdir(parents=True, exist_ok=True)
 
         existing_map = {(d.doc_type, d.language): d for d in job.documents}
         generated_docs: list[GeneratedDocumentInfo] = []

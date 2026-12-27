@@ -36,6 +36,7 @@ import { LLMSelector } from "./LLMSelector";
 
 interface JobDetailModalProps {
   jobId: string;
+  initialDetail?: JobOfferDetail | null;
   providersResponse: LLMProvidersResponse | null;
   globalLLM: LLMSelection;
   onClose: () => void;
@@ -54,19 +55,23 @@ function formatBytes(bytes: number): string {
 
 export function JobDetailModal({
   jobId,
+  initialDetail = null,
   providersResponse,
   globalLLM,
   onClose,
   onJobUpdated,
 }: JobDetailModalProps) {
-  const [detail, setDetail] = useState<JobOfferDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const matchedInitial = initialDetail && initialDetail.id === jobId ? initialDetail : null;
+  const [detail, setDetail] = useState<JobOfferDetail | null>(matchedInitial);
+  const [loading, setLoading] = useState(!matchedInitial);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Tracking & Notes
-  const [trackingStatus, setTrackingStatus] = useState<TrackingStatus>("pendiente");
-  const [userNotes, setUserNotes] = useState("");
+  const [trackingStatus, setTrackingStatus] = useState<TrackingStatus>(
+    matchedInitial?.tracking_status ?? "pendiente"
+  );
+  const [userNotes, setUserNotes] = useState(matchedInitial?.user_notes ?? "");
   const [savingStatus, setSavingStatus] = useState(false);
 
   // Rematch controls
@@ -89,23 +94,38 @@ export function JobDetailModal({
   const [editedLetters, setEditedLetters] = useState<Record<string, string>>({});
   const [copiedLetterLang, setCopiedLetterLang] = useState<DocumentLanguage | null>(null);
 
-  const loadDetail = async () => {
+  const loadDetail = async (isCancelled?: () => boolean) => {
     setLoading(true);
     setError(null);
     try {
       const data = await apiClient.getJobDetail(jobId);
+      if (isCancelled?.()) return;
       setDetail(data);
       setTrackingStatus(data.tracking_status);
       setUserNotes(data.user_notes ?? "");
     } catch (err) {
+      if (isCancelled?.()) return;
       setError(err instanceof ApiError ? err.detail : "Error cargando el detalle de la vacante.");
     } finally {
-      setLoading(false);
+      if (!isCancelled?.()) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    void loadDetail();
+    let cancelled = false;
+    const seeded = initialDetail && initialDetail.id === jobId ? initialDetail : null;
+    setDetail(seeded);
+    setTrackingStatus(seeded?.tracking_status ?? "pendiente");
+    setUserNotes(seeded?.user_notes ?? "");
+    setEditedLetters({});
+    setFeedback(null);
+    setError(null);
+    void loadDetail(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId]);
 

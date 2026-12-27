@@ -2,18 +2,45 @@
 
 from __future__ import annotations
 
+import logging
+
 from app.application.use_cases.match_job import MatchJobUseCase
 from app.domain.models.job import JobOfferDetail, ManualJobRequest, ScrapedJob
 from app.infrastructure.database.repositories import JobRepository, job_orm_to_detail
 from app.infrastructure.playwright_manager import PlaywrightManager
 
+logger = logging.getLogger(__name__)
+
+_BOILERPLATE_HEADINGS = frozenset(
+    {
+        "acerca del empleo",
+        "about the job",
+        "descripción del empleo",
+        "descripcion del empleo",
+        "descripción completa del empleo",
+        "descripcion completa del empleo",
+        "job description",
+        "detalles del empleo",
+        "job details",
+        "sobre el puesto",
+        "sobre el rol",
+        "about the role",
+    }
+)
+
 
 def _infer_title_from_text(raw_text: str) -> str:
+    fallback_line: str | None = None
     for line in raw_text.splitlines():
-        cleaned = line.strip(" -•*#\t")
-        if 4 <= len(cleaned) <= 120:
-            return cleaned
-    return "Vacante Manual"
+        cleaned = line.strip(" -•*#:\t")
+        if not (4 <= len(cleaned) <= 120):
+            continue
+        if fallback_line is None:
+            fallback_line = cleaned
+        if cleaned.lower() in _BOILERPLATE_HEADINGS:
+            continue
+        return cleaned
+    return fallback_line or "Vacante Manual"
 
 
 class AnalyzeManualJobUseCase:
@@ -56,7 +83,19 @@ class AnalyzeManualJobUseCase:
             description_full=description,
         )
 
-        job_orm, _is_new = await self._job_repo.upsert_job(scraped)
+        job_orm, is_new = await self._job_repo.upsert_job(scraped)
+        received_preview = " ".join(description.split())[:80]
+        saved_preview = " ".join(job_orm.description_full.split())[:80]
+        logger.info(
+            "ManualJobUpsert: created_vs_reused=%s job_id=%s title=%r description_length=%d "
+            "received_preview_80=%r saved_preview_80=%r",
+            "created" if is_new else "reused",
+            job_orm.id,
+            job_orm.title,
+            len(job_orm.description_full),
+            received_preview,
+            saved_preview,
+        )
         await self._match_use_case.evaluate_job(
             job_orm,
             min_match_score=request.min_match_score,

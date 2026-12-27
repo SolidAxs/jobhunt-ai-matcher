@@ -10,6 +10,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 import yaml
 from sqlalchemy import desc, func, or_, select
@@ -59,6 +60,21 @@ def compute_dedup_hash(company: str, title: str) -> str:
     norm_company = re.sub(r"\s+", " ", company.strip().lower())
     norm_title = re.sub(r"\s+", " ", title.strip().lower())
     raw = f"{norm_company}|{norm_title}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def compute_manual_dedup_hash(
+    company: str,
+    title: str,
+    description: str,
+    *,
+    url: str | None = None,
+) -> str:
+    norm_company = re.sub(r"\s+", " ", company.strip().lower())
+    norm_title = re.sub(r"\s+", " ", title.strip().lower())
+    norm_desc = re.sub(r"\s+", " ", description.strip().lower())
+    norm_url = normalize_url(url) or ""
+    raw = f"manual|{norm_url}|{norm_company}|{norm_title}|{norm_desc}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -230,32 +246,240 @@ class JobRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def _dedup_hash_exists(
+        self,
+        dedup_hash: str,
+        *,
+        exclude_job_id: str | None = None,
+    ) -> bool:
+        stmt = select(JobOfferORM.id).where(JobOfferORM.dedup_hash == dedup_hash)
+        if exclude_job_id is not None:
+            stmt = stmt.where(JobOfferORM.id != exclude_job_id)
+        return (await self.session.execute(stmt)).scalar_one_or_none() is not None
+
+    async def invalidate_documents(self, job_offer_id: str) -> int:
+        """Elimina registros cacheados de CV/Carta para un job_id y borra PDFs no compartidos."""
+        stmt = select(GeneratedDocumentORM).where(
+            GeneratedDocumentORM.job_offer_id == job_offer_id
+        )
+        docs = list((await self.session.execute(stmt)).scalars().all())
+        if not docs:
+            return 0
+
+        for doc in docs:
+            other_ref_stmt = (
+                select(GeneratedDocumentORM.id)
+                .where(
+                    GeneratedDocumentORM.file_path == doc.file_path,
+                    GeneratedDocumentORM.job_offer_id != job_offer_id,
+                )
+                .limit(1)
+            )
+            shared_by_other = (await self.session.execute(other_ref_stmt)).scalar_one_or_none() is not None
+            if not shared_by_other and doc.file_path:
+                try:
+                    pdf_path = Path(doc.file_path)
+                    if pdf_path.exists():
+                        pdf_path.unlink()
+                except OSError:
+                    pass
+            await self.session.delete(doc)
+
+        await self.session.flush()
+        return len(docs)
+
+    async def folder_in_use_by_other_job(
+        self,
+        output_dir: str,
+        *,
+        exclude_job_id: str,
+    ) -> bool:
+        stmt = (
+            select(GeneratedDocumentORM.id)
+            .where(
+                GeneratedDocumentORM.output_dir == output_dir,
+                GeneratedDocumentORM.job_offer_id != exclude_job_id,
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none() is not None
+
     async def upsert_job(
         self,
         job: ScrapedJob,
         *,
         search_run_id: str | None = None,
     ) -> tuple[JobOfferORM, bool]:
-        """Inserta o deduplica una vacante por URL normalizada o hash(empresa + título)."""
+        """Inserta o deduplica una vacante.
+
+        Reglas críticas para cargas manuales (`portal == "manual"` o `source_mode` manual):
+        - Sin URL (`None` o `""`): NUNCA deduplica por `url == ""` ni por `hash(company|title)`.
+          Usa un hash SHA-256 sobre `company + title + description` y `external_id = manual://<uuid4>`,
+          evitando colisiones entre ofertas con títulos genéricos o empresa "Confidencial".
+        - Con URL explícita: busca únicamente por `url` normalizada. Si ya existe y cambia
+          descripción/título/empresa, actualiza explícitamente los campos e invalida los
+          documentos (CV/Carta) cacheados para ese `job_id`.
+        """
         norm_url = normalize_url(job.url)
-        dedup_hash = compute_dedup_hash(job.company, job.title)
-
-        conditions = [JobOfferORM.dedup_hash == dedup_hash]
-        if norm_url:
-            conditions.append(JobOfferORM.url == norm_url)
-
-        stmt = (
-            select(JobOfferORM)
-            .options(selectinload(JobOfferORM.match), selectinload(JobOfferORM.documents))
-            .where(or_(*conditions))
-        )
-        existing = (await self.session.execute(stmt)).scalar_one_or_none()
-
+        clean_title = job.title.strip()
+        clean_company = job.company.strip() or "Confidencial"
+        clean_desc = job.description_full.strip()
+        is_manual = job.portal == "manual" or job.source_mode in ("manual_text", "manual_url")
         now = datetime.now(timezone.utc)
+
+        if is_manual:
+            if norm_url is None:
+                manual_hash = compute_manual_dedup_hash(clean_company, clean_title, clean_desc)
+                stmt = (
+                    select(JobOfferORM)
+                    .options(selectinload(JobOfferORM.match), selectinload(JobOfferORM.documents))
+                    .where(JobOfferORM.dedup_hash == manual_hash)
+                )
+                existing = (await self.session.execute(stmt)).scalar_one_or_none()
+                if existing is not None:
+                    existing.updated_at = now
+                    if job.salary_raw is not None:
+                        existing.salary_raw = job.salary_raw
+                    if job.location_raw is not None:
+                        existing.location_raw = job.location_raw
+                    await self.session.commit()
+                    loaded = await self.get_by_id(existing.id)
+                    assert loaded is not None
+                    return loaded, False
+
+                external_id = (job.external_id or "").strip() or f"manual://{uuid4()}"
+                orm = JobOfferORM(
+                    search_run_id=search_run_id,
+                    portal=job.portal,
+                    source_mode=job.source_mode,
+                    external_id=external_id,
+                    url=None,
+                    dedup_hash=manual_hash,
+                    title=clean_title,
+                    company=clean_company,
+                    salary_raw=job.salary_raw,
+                    location_raw=job.location_raw,
+                    description_full=clean_desc,
+                    published_at_raw=job.published_at_raw,
+                    created_at=now,
+                    updated_at=now,
+                )
+                self.session.add(orm)
+                await self.session.commit()
+                loaded = await self.get_by_id(orm.id)
+                assert loaded is not None
+                return loaded, True
+
+            # Carga manual CON URL: buscar exclusivamente por URL normalizada
+            stmt = (
+                select(JobOfferORM)
+                .options(selectinload(JobOfferORM.match), selectinload(JobOfferORM.documents))
+                .where(JobOfferORM.url == norm_url)
+            )
+            existing = (await self.session.execute(stmt)).scalar_one_or_none()
+            if existing is not None:
+                content_changed = (
+                    clean_desc != existing.description_full.strip()
+                    or clean_title != existing.title.strip()
+                    or clean_company != existing.company.strip()
+                )
+                existing.updated_at = now
+                existing.description_full = clean_desc
+                existing.title = clean_title
+                existing.company = clean_company
+                existing.source_mode = job.source_mode
+                if job.salary_raw is not None:
+                    existing.salary_raw = job.salary_raw
+                if job.location_raw is not None:
+                    existing.location_raw = job.location_raw
+
+                if content_changed:
+                    await self.invalidate_documents(existing.id)
+                    base_hash = compute_dedup_hash(clean_company, clean_title)
+                    if clean_company.lower() != "confidencial" and not await self._dedup_hash_exists(
+                        base_hash,
+                        exclude_job_id=existing.id,
+                    ):
+                        existing.dedup_hash = base_hash
+                    else:
+                        candidate_manual = compute_manual_dedup_hash(
+                            clean_company,
+                            clean_title,
+                            clean_desc,
+                            url=norm_url,
+                        )
+                        if await self._dedup_hash_exists(
+                            candidate_manual,
+                            exclude_job_id=existing.id,
+                        ):
+                            candidate_manual = hashlib.sha256(
+                                f"manual|{norm_url}|{uuid4()}".encode("utf-8")
+                            ).hexdigest()
+                        existing.dedup_hash = candidate_manual
+
+                await self.session.commit()
+                loaded = await self.get_by_id(existing.id)
+                assert loaded is not None
+                return loaded, False
+
+            base_hash = compute_dedup_hash(clean_company, clean_title)
+            if clean_company.lower() != "confidencial" and not await self._dedup_hash_exists(base_hash):
+                final_hash = base_hash
+            else:
+                final_hash = compute_manual_dedup_hash(
+                    clean_company,
+                    clean_title,
+                    clean_desc,
+                    url=norm_url,
+                )
+                if await self._dedup_hash_exists(final_hash):
+                    final_hash = hashlib.sha256(f"manual|{norm_url}|{uuid4()}".encode("utf-8")).hexdigest()
+
+            external_id = (job.external_id or "").strip() or f"manual://{uuid4()}"
+            orm = JobOfferORM(
+                search_run_id=search_run_id,
+                portal=job.portal,
+                source_mode=job.source_mode,
+                external_id=external_id,
+                url=norm_url,
+                dedup_hash=final_hash,
+                title=clean_title,
+                company=clean_company,
+                salary_raw=job.salary_raw,
+                location_raw=job.location_raw,
+                description_full=clean_desc,
+                published_at_raw=job.published_at_raw,
+                created_at=now,
+                updated_at=now,
+            )
+            self.session.add(orm)
+            await self.session.commit()
+            loaded = await self.get_by_id(orm.id)
+            assert loaded is not None
+            return loaded, True
+
+        # Flujo de scraping: deduplicar primero por URL normalizada y luego por hash(empresa + título)
+        dedup_hash = compute_dedup_hash(clean_company, clean_title)
+        existing = None
+        if norm_url:
+            stmt_url = (
+                select(JobOfferORM)
+                .options(selectinload(JobOfferORM.match), selectinload(JobOfferORM.documents))
+                .where(JobOfferORM.url == norm_url)
+            )
+            existing = (await self.session.execute(stmt_url)).scalar_one_or_none()
+        if existing is None:
+            stmt_hash = (
+                select(JobOfferORM)
+                .options(selectinload(JobOfferORM.match), selectinload(JobOfferORM.documents))
+                .where(JobOfferORM.dedup_hash == dedup_hash)
+            )
+            existing = (await self.session.execute(stmt_hash)).scalar_one_or_none()
+
         if existing is not None:
             existing.updated_at = now
-            if len(job.description_full.strip()) > len(existing.description_full.strip()):
-                existing.description_full = job.description_full.strip()
+            if len(clean_desc) > len(existing.description_full.strip()):
+                existing.description_full = clean_desc
             if job.salary_raw and not existing.salary_raw:
                 existing.salary_raw = job.salary_raw
             if job.location_raw and not existing.location_raw:
@@ -263,8 +487,9 @@ class JobRepository:
             if norm_url and not existing.url:
                 existing.url = norm_url
             await self.session.commit()
-            await self.session.refresh(existing)
-            return existing, False
+            loaded = await self.get_by_id(existing.id)
+            assert loaded is not None
+            return loaded, False
 
         orm = JobOfferORM(
             search_run_id=search_run_id,
@@ -273,11 +498,11 @@ class JobRepository:
             external_id=job.external_id,
             url=norm_url,
             dedup_hash=dedup_hash,
-            title=job.title.strip(),
-            company=job.company.strip() or "Confidencial",
+            title=clean_title,
+            company=clean_company,
             salary_raw=job.salary_raw,
             location_raw=job.location_raw,
-            description_full=job.description_full.strip(),
+            description_full=clean_desc,
             published_at_raw=job.published_at_raw,
             created_at=now,
             updated_at=now,

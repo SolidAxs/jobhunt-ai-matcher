@@ -26,7 +26,7 @@ interface ManualJobPageProps {
   providersResponse: LLMProvidersResponse | null;
   globalLLM: LLMSelection;
   onJobCreated: (job: JobOfferDetail) => void;
-  onOpenJobDetail: (jobId: string) => void;
+  onOpenJobDetail: (job: JobOfferDetail) => void;
 }
 
 export function ManualJobPage({
@@ -70,6 +70,7 @@ export function ManualJobPage({
     }
 
     setSubmitting(true);
+    setResult(null);
     try {
       const created = await apiClient.createManualJob({
         mode,
@@ -84,6 +85,12 @@ export function ManualJobPage({
         llm_model: manualLLM.model.trim() || null,
       });
       setResult(created);
+      setUrl("");
+      setRawText("");
+      setTitle("");
+      setCompany("");
+      setLocation("");
+      setSalary("");
       onJobCreated(created);
     } catch (err) {
       setError(
@@ -346,7 +353,7 @@ export function ManualJobPage({
               )}
               <button
                 type="button"
-                onClick={() => onOpenJobDetail(result.id)}
+                onClick={() => onOpenJobDetail(result)}
                 className="inline-flex items-center gap-1.5 rounded-md bg-[#1B365D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#152a49]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
